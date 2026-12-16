@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>برنامج المصاريف اليومي — v7.20</title>
+    <title>برنامج المصاريف اليومي — v7.29</title>
     <meta name="theme-color" content="#0d9488">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -3483,7 +3483,7 @@ html { overflow-x: hidden; }
         </div>
     </div>
 
-    <div class="text-center text-[11px] text-slate-400 font-bold py-4" dir="ltr">برنامج المصاريف اليومي — v7.20 (النسخة · الإصدار)</div>
+    <div class="text-center text-[11px] text-slate-400 font-bold py-4" dir="ltr">برنامج المصاريف اليومي — v7.29 (النسخة · الإصدار)</div>
     <div id="toast-box"></div>
 
 
@@ -3599,7 +3599,7 @@ html { overflow-x: hidden; }
 /* =====================================================================
    برنامج المصاريف اليومي — الجزء 1: الأساسيات، البيانات، لوحة المتابعة، تسجيل الحركات
    ===================================================================== */
-const APP_VERSION = '7.20';
+const APP_VERSION = '7.29';
 const isNativeApp = () => { try { return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); } catch (e) { return false; } };
 const nativePlugin = n => { try { return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins[n]) || null; } catch (e) { return null; } };
 const LS_KEY = 'my_wallet_data_v2';
@@ -9534,6 +9534,426 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && SY
 window.addEventListener('online', () => { if (SYNC.cloud) cloudTick(); });
 ['tx-party', 'tx-category', 'tx-owner'].forEach(i => { const e = document.getElementById(i); if (e) { e.addEventListener('input', () => { try { rsvFormHint(); } catch (x) { } }); e.addEventListener('change', () => { try { rsvFormHint(); } catch (x) { } }); } });
 try { demoApplyUi(); } catch (e) { console.error('demo', e); }
+
+</script>
+<script id="estfix-js">
+/* ===== v7.24: (1) حذف التزام على التركة يحذف حركات تسديده ويعيد المبالغ، (2) دفعة المعاش: خصم جزء لسداد التزام والباقي بنسب المستفيدين ===== */
+(function () {
+  'use strict';
+  /* ---- أدوات ---- */
+  function payTxIds(l) { return (l.pays || []).map(function (p) { return p.txId; }); }
+  // يحذف مجموعة «سداد التزام من معاش»: السجلات المحتسَبة + إيداع المتوفى
+  function penGrpRemove(e, grp) {
+    (e.pens || []).forEach(function (s) {
+      var rs = (s.recs || []).filter(function (r) { return r.grp === grp; });
+      rs.forEach(function (r) { if (r.depTxId) delTxById(r.depTxId); });
+      s.recs = (s.recs || []).filter(function (r) { return r.grp !== grp; });
+    });
+  }
+  /* ---- (1) حذف التزام ---- */
+  estLiabDel = function (id, lid) {
+    var e = estOf(id), l = (e.liabs || []).find(function (x) { return x.id === lid; }); if (!l) return;
+    var n = (l.pays || []).length;
+    var msg = n ? 'حذف الالتزام «' + (l.desc || l.kind) + '»؟ سيُحذف معه ' + n + ' دفعة مسجّلة ويعود مبلغها إلى حساب المتوفى (تُحذف حركاتها من السجل).' : 'حذف الالتزام من القائمة؟';
+    if (!confirm(msg)) return;
+    (l.pays || []).forEach(function (p) { delTxById(p.txId); if (p.pen && p.pen.grp) penGrpRemove(e, p.pen.grp); });
+    e.liabs = e.liabs.filter(function (x) { return x.id !== lid; });
+    saveData(); toast(n ? 'حُذف الالتزام وحركات تسديده' : 'حُذف الالتزام', 'ok');
+  };
+  liabPayUndo = function (id, lid, pi) {
+    var e = estOf(id), l = (e.liabs || []).find(function (x) { return x.id === lid; }), p = l && (l.pays || [])[pi]; if (!p) return;
+    var extra = p.pen ? ' (دفعة من معاش: يُلغى معها توزيعها على المستفيدين وإيداع المتوفى)' : '';
+    if (!confirm('استرجاع دفعة ' + fmtRaw(p.amount) + ' بتاريخ ' + p.date + '؟ تُحذف حركتها ويعود المبلغ إلى حساب المتوفى (وإلى الالتزام كمتبقٍّ).' + extra)) return;
+    delTxById(p.txId); if (p.pen && p.pen.grp) penGrpRemove(e, p.pen.grp);
+    l.pays.splice(pi, 1); l.paidAmt = round2(Math.max(0, (+l.paidAmt || 0) - p.amount)); l.paid = liabRem(l) <= 0.004; saveData(); toast('استُرجعت الدفعة', 'ok');
+  };
+
+  /* ---- (2) دفعة معاش مع خصم لسداد التزام ---- */
+  var _prm = penRecvModal, _prp = penRecvPreview, _prd = penRecDel;
+  function liabsFor(e, s) { return (e.liabs || []).filter(function (l) { return !l.paid && l.cur === s.cur && liabRem(l) > 0.004; }); }
+  function extraHtml(id, sid, e, s) {
+    var L = liabsFor(e, s); if (!L.length) return '';
+    return '<div id="pr-liab-w" class="border-2 border-amber-300 rounded-xl p-3 space-y-2 bg-amber-50">' +
+      '<b class="text-xs">💳 خصم جزء من هذه الدفعة لسداد التزام على المتوفى (اختياري)</b>' +
+      '<div><label class="block text-xs font-bold mb-1">الالتزام</label><select id="pr-liab" class="input-field" onchange="penRecvPreview(\'' + id + '\',\'' + sid + '\')"><option value="">— بدون —</option>' +
+      L.map(function (l) { return '<option value="' + l.id + '">' + esc(l.kind) + ' — ' + esc(l.desc || '') + ' (متبقي ' + fmt(liabRem(l)) + ')</option>'; }).join('') + '</select></div>' +
+      '<div class="grid grid-cols-2 gap-2"><div><label class="block text-xs font-bold mb-1">المبلغ المخصوم</label><input id="pr-la" type="number" step="0.01" class="input-field" oninput="penRecvPreview(\'' + id + '\',\'' + sid + '\')"></div>' +
+      '<div><label class="block text-xs font-bold mb-1">حساب المتوفى</label><select id="pr-lacc" class="input-field">' + optList(accNames()) + '</select></div></div>' +
+      '<p class="eq-hint">يُودَع هذا الجزء في حساب المتوفى ثم يُسدَّد به الالتزام، ويُحتسب على المستفيدين بنسبهم. الباقي يُوزَّع عليهم كالمعتاد.</p></div>';
+  }
+  penRecvModal = function (id, sid) {
+    var e = estOf(id), s = penOf(e, sid), cap, _dm = dynModal;
+    dynModal = function (t, h, ok, fn, w) {
+      cap = fn;
+      return _dm(t, h + extraHtml(id, sid, e, s), ok, function () { return myOk(id, sid, e, s, cap); }, w);
+    };
+    try { _prm(id, sid); } finally { dynModal = _dm; }
+  };
+  function myOk(id, sid, e, s, cap) {
+    var lw = $('pr-liab'), lid = lw ? lw.value : '', la = lw ? round2(parseFloat($('pr-la').value) || 0) : 0;
+    if (!lid || !(la > 0) || $('pr-mode').value !== 'split') return cap();
+    var a = round2(parseFloat($('pr-a').value)), d = $('pr-d').value || todayStr(), l = (e.liabs || []).find(function (x) { return x.id === lid; });
+    if (!(a > 0)) { toast('أدخل المبلغ', 'err'); return false; }
+    if (!l) { toast('الالتزام غير موجود', 'err'); return false; }
+    if (la > a + 0.005) { toast('المخصوم أكبر من الدفعة', 'err'); return false; }
+    if (la > liabRem(l) + 0.005) { toast('المخصوم أكبر من المتبقي على الالتزام (' + fmt(liabRem(l)) + ')', 'err'); return false; }
+    var al = penAlloc(s, d, la); if (!al.length) { toast('لا مستفيد مستحق في هذا التاريخ', 'err'); return false; }
+    var acc = $('pr-lacc').value, note = $('pr-n').value.trim(), grp = 'g' + uid(), rest = round2(a - la);
+    var dep = mkTx({ type: 'إيداع', amount: la, currency: s.cur, account: acc, owner: e.deceased, date: d, party: s.kind + ': ' + (s.name || e.deceased), notes: 'جزء من المعاش لسداد التزام: ' + (l.desc || l.kind), tags: ['معاش'] });
+    var payTx = liabPay(e, l, la, acc, d), pay = l.pays[l.pays.length - 1]; pay.pen = { sid: sid, grp: grp };
+    s.recs = s.recs || [];
+    var added = al.map(function (x, i) { var r = { id: 'r' + uid(), date: d, amount: x.amt, kind: 'counted', benId: x.b.id, txId: null, note: 'سداد التزام: ' + (l.desc || l.kind) + (note ? ' — ' + note : ''), grp: grp, payTxId: payTx.id }; if (i === 0) r.depTxId = dep.id; return r; });
+    added.forEach(function (r) { s.recs.push(r); });
+    function rollback() {
+      s.recs = s.recs.filter(function (r) { return r.grp !== grp; }); delTxById(dep.id); delTxById(payTx.id);
+      var i = l.pays.indexOf(pay); if (i >= 0) l.pays.splice(i, 1); l.paidAmt = round2(Math.max(0, (+l.paidAmt || 0) - la)); l.paid = liabRem(l) <= 0.004;
+    }
+    if (rest <= 0.004) { saveData(); return; }
+    var fld = $('pr-a'), old = fld.value; fld.value = rest;
+    var r;
+    try { r = cap(); } catch (err) { fld.value = old; rollback(); throw err; }
+    if (r === false) { fld.value = old; rollback(); return false; }
+  }
+  penRecvPreview = function (id, sid) {
+    _prp(id, sid);
+    var e = estOf(id), s = penOf(e, sid), w = $('pr-liab-w'); if (!w) return;
+    var split = $('pr-mode').value === 'split'; w.style.display = split ? '' : 'none';
+    var la = split && $('pr-liab').value ? round2(parseFloat($('pr-la').value) || 0) : 0, p = $('pr-prev'); if (!(la > 0) || !p) return;
+    var a = round2(parseFloat($('pr-a').value) || 0), rest = round2(Math.max(0, a - la)), d = $('pr-d').value || todayStr();
+    var rows = penAlloc(s, d, rest).map(function (x) { return '<div class="flex justify-between"><span>' + esc(x.b.owner) + ' — ' + (+x.b.share).toFixed(4) + '</span><b>' + fmt(x.amt) + ' ' + esc(s.cur) + '</b></div>'; }).join('');
+    p.innerHTML = '<div class="flex justify-between text-amber-800 font-bold"><span>💳 سداد التزام</span><b>' + fmt(la) + ' ' + esc(s.cur) + '</b></div>' + rows + (a < la ? '<div class="text-rose-600 font-bold">المخصوم أكبر من الدفعة</div>' : '');
+  };
+  penRecDel = function (id, sid, rid) {
+    var e = estOf(id), s = penOf(e, sid), r = s && (s.recs || []).find(function (x) { return x.id === rid; });
+    if (!(r && r.grp)) return _prd(id, sid, rid);
+    if (!confirm('هذا السجل جزء من «سداد التزام من معاش». سيُحذف معه كل ما يخصه: دفعة الالتزام، وإيداع المتوفى، وحصص المستفيدين المحتسبة. متابعة؟')) return;
+    var grp = r.grp, pt = r.payTxId;
+    (e.liabs || []).forEach(function (l) {
+      var i = (l.pays || []).findIndex(function (p) { return p.pen && p.pen.grp === grp; });
+      if (i >= 0) { var p = l.pays[i]; delTxById(p.txId); l.pays.splice(i, 1); l.paidAmt = round2(Math.max(0, (+l.paidAmt || 0) - p.amount)); l.paid = liabRem(l) <= 0.004; }
+    });
+    penGrpRemove(e, grp); saveData(); toast('حُذف سداد الالتزام وما يتعلق به', 'ok');
+  };
+
+  /* ---- (3) كشف حساب صاحب الدين على المتوفى ---- */
+  function findTxL(id) { var a = (appData.transactions || []).concat(typeof archived !== 'undefined' ? archived : []); for (var i = 0; i < a.length; i++) if (String(a[i].id) === String(id)) return a[i]; return null; }
+  function stmtData(e, lid) {
+    var l0 = (e.liabs || []).find(function (x) { return x.id === lid; }); if (!l0) return null;
+    var key = (l0.desc || '').trim(), L = (e.liabs || []).filter(function (x) { return (x.desc || '').trim() === key && x.cur === l0.cur; });
+    var rows = [], tot = 0, paid = 0;
+    L.forEach(function (l) { tot += +l.amount || 0; paid += +l.paidAmt || 0;
+      (l.pays || []).forEach(function (p, i) { var t = findTxL(p.txId), src = p.pen ? 'من معاش (' + ((e.pens || []).find(function (q) { return q.id === p.pen.sid; }) || {}).kind + ')' : (t ? 'من حساب ' + (t.fromAccount || t.account || '—') : '—'); rows.push({ l: l, i: i, date: p.date, amount: p.amount, src: src }); }); });
+    rows.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    return { name: key || l0.kind, cur: l0.cur, L: L, rows: rows, tot: round2(tot), paid: round2(paid), rem: round2(tot - paid) };
+  }
+  window.estLiabStmt = function (id, lid) {
+    var e = estOf(id), d = stmtData(e, lid); if (!d) return;
+    var h = '<div class="grid grid-cols-3 gap-2 text-center text-xs font-bold"><div class="bg-slate-50 rounded-xl p-2">إجمالي الدين<div class="text-base font-black">' + fmt(d.tot) + '</div></div><div class="bg-emerald-50 rounded-xl p-2">المسدَّد<div class="text-base font-black text-emerald-700">' + fmt(d.paid) + '</div></div><div class="bg-amber-50 rounded-xl p-2">المتبقي<div class="text-base font-black text-amber-700">' + fmt(d.rem) + '</div></div></div>' +
+      '<div class="text-xs text-slate-500">' + d.L.map(function (l) { return esc(l.kind) + ': ' + fmt(l.amount) + ' ' + esc(l.cur); }).join(' · ') + '</div>';
+    h += d.rows.length ? '<div class="overflow-x-auto"><table class="w-full text-xs"><thead><tr class="text-slate-500"><th class="text-right p-1">التاريخ</th><th class="text-right p-1">المبلغ</th><th class="text-right p-1">المصدر</th><th></th></tr></thead><tbody>' +
+      d.rows.map(function (r) { return '<tr class="border-t"><td class="p-1">' + esc(r.date) + '</td><td class="p-1 font-bold">' + fmt(r.amount) + '</td><td class="p-1">' + esc(r.src) + '</td><td class="p-1"><button class="px-2 py-1 bg-rose-50 text-rose-700 rounded-lg" onclick="liabPayUndo(\'' + id + '\',\'' + r.l.id + '\',' + r.i + ');closeDyn();setTimeout(function(){estLiabStmt(\'' + id + '\',\'' + lid + '\')},50)">استرجاع</button></td></tr>'; }).join('') + '</tbody></table></div>' : '<div class="text-xs text-slate-400 text-center py-3">لا دفعات مسجّلة بعد</div>';
+    h += '<button class="btn-secondary w-full py-2 text-xs" onclick="estLiabStmtCopy(\'' + id + '\',\'' + lid + '\')">📋 نسخ الكشف كنص</button>';
+    dynModal('📜 كشف الدائن: ' + esc(d.name), h, 'إغلاق', function () { });
+  };
+  window.estLiabStmtCopy = function (id, lid) {
+    var e = estOf(id), d = stmtData(e, lid); if (!d) return;
+    var t = 'كشف الدائن: ' + d.name + ' — تركة ' + e.deceased + '\nإجمالي الدين: ' + fmtRaw(d.tot) + ' ' + d.cur + ' | المسدَّد: ' + fmtRaw(d.paid) + ' | المتبقي: ' + fmtRaw(d.rem) + '\n' +
+      d.rows.map(function (r) { return r.date + ' — ' + fmtRaw(r.amount) + ' ' + d.cur + ' — ' + r.src; }).join('\n');
+    try { navigator.clipboard.writeText(t); toast('تم نسخ الكشف', 'ok'); } catch (err) { toast('تعذّر النسخ', 'err'); }
+  };
+  var _ec = estCard;
+  estCard = function (e) {
+    var h = _ec.apply(this, arguments);
+    return h.replace(/<button class="px-2 py-1 bg-rose-50 text-rose-700 rounded-lg" onclick="estLiabDel\('([^']+)','([^']+)'\)">/g, function (m, a, b) { return '<button class="px-2 py-1 bg-indigo-50 text-indigo-700 rounded-lg" title="كشف الدائن" onclick="estLiabStmt(\'' + a + '\',\'' + b + '\')">📜</button>' + m; });
+  };
+
+  /* ---- (4) اختيار اسم صاحب الدين من القائمة المضافة سابقاً ---- */
+  var _elm = estLiabModal;
+  estLiabModal = function (id) {
+    _elm.apply(this, arguments);
+    var i = $('el-d'); if (!i) return;
+    var seen = {}, names = [];
+    (appData.estates || []).concat(appData.estatesTrash || []).forEach(function (x) { (x.liabs || []).forEach(function (l) { var n = (l.desc || '').trim(); if (n && !seen[n]) { seen[n] = 1; names.push(n); } }); });
+    var dl = document.getElementById('el-names'); if (dl) dl.remove();
+    dl = document.createElement('datalist'); dl.id = 'el-names'; dl.innerHTML = names.map(function (n) { return '<option value="' + esc(n) + '">'; }).join('');
+    i.parentNode.appendChild(dl); i.setAttribute('list', 'el-names'); i.setAttribute('autocomplete', 'off');
+    i.placeholder = names.length ? 'اختر من القائمة (اضغط الحقل) أو اكتب اسماً جديداً' : 'اسم صاحب الدين';
+  };
+
+  /* ---- (5) سداد التزامات عادية من مبلغ التوزيع (راتب دخل حساب المتوفى + رصيد سابق) ---- */
+  var _edm = estDistModal, _ehp = estDistHeirsPart;
+  function lbInputs() { return [].slice.call(document.querySelectorAll('.ed-lb')).map(function (x) { return { id: x.dataset.lid, v: round2(parseFloat(x.value) || 0), el: x }; }); }
+  estDistHeirsPart = function () { return round2(_ehp() - lbInputs().reduce(function (t, a) { return t + a.v; }, 0)); };
+  estDistModal = function (id, cur) {
+    var e = estOf(id), cap, _dm = dynModal;
+    dynModal = function (t, h, ok, fn, w) {
+      cap = fn;
+      var L = (e.liabs || []).filter(function (l) { return !l.paid && l.kind !== 'أمانة' && l.cur === cur && liabRem(l) > 0.004; });
+      var extra = L.length ? '<div class="border-2 border-amber-300 rounded-xl p-3 space-y-2 bg-amber-50"><b class="text-xs">💳 سداد التزامات من هذا المبلغ (اختياري)</b><p class="eq-hint">يُسدَّد الجزء المكتوب لكل التزام من الحساب المختار، ويُوزَّع الباقي من «المبلغ المُخرَج» على الورثة. ما يبقى في الحساب (الرصيد السابق) لا يُمَسّ.</p>' +
+        L.map(function (l) { return '<div class="flex items-center gap-2 text-xs"><span class="flex-1">' + esc(l.kind) + ' — ' + esc(l.desc || '') + ' · المتبقي ' + fmt(liabRem(l)) + '</span><input type="number" step="0.01" min="0" class="input-field w-28 ed-lb" data-lid="' + l.id + '" value="0" oninput="estDistPreview(\'' + id + '\')"></div>'; }).join('') + '</div>' : '';
+      var h2 = extra ? h.replace('<div id="ed-prev"', extra + '<div id="ed-prev"') : h;
+      return _dm(t, h2, ok, function () { return distOk(id, e, cur, cap); }, w);
+    };
+    try { _edm(id, cur); } finally { dynModal = _dm; }
+  };
+  function distOk(id, e, cur, cap) {
+    var lbs = lbInputs().filter(function (a) { return a.v > 0; });
+    if (!lbs.length) return cap();
+    var total = round2(parseFloat($('ed-a').value)), src = $('ed-acc').value, d = $('ed-d').value || todayStr();
+    if (!(total > 0)) { toast('أدخل المبلغ', 'err'); return false; }
+    var lbTot = round2(lbs.reduce(function (t, a) { return t + a.v; }, 0)), amTot = round2(estDistAmanas().reduce(function (t, a) { return t + a.v; }, 0));
+    for (var i = 0; i < lbs.length; i++) { var l = e.liabs.find(function (x) { return x.id === lbs[i].id; }); if (!l || lbs[i].v > liabRem(l) + 0.005) { toast('مبلغ سداد أكبر من المتبقي على «' + (l ? l.desc || l.kind : '') + '»', 'err'); return false; } }
+    if (round2(lbTot + amTot) > total + 0.005) { toast('مجموع السداد والأمانات أكبر من المبلغ المُخرَج', 'err'); return false; }
+    if (total > getBalance(e.deceased, src, cur) + 0.005) { toast('المبلغ أكبر من رصيد الحساب المختار', 'err'); return false; }
+    var paid = [];
+    lbs.forEach(function (a) { var l = e.liabs.find(function (x) { return x.id === a.id; }); liabPay(e, l, a.v, src, d); paid.push({ l: l, p: l.pays[l.pays.length - 1], v: a.v }); });
+    function rollback() { paid.forEach(function (x) { delTxById(x.p.txId); var i = x.l.pays.indexOf(x.p); if (i >= 0) x.l.pays.splice(i, 1); x.l.paidAmt = round2(Math.max(0, (+x.l.paidAmt || 0) - x.v)); x.l.paid = liabRem(x.l) <= 0.004; }); }
+    var rest = round2(total - lbTot);
+    if (rest <= 0.004) { saveData(); toast('سُدّدت الالتزامات: ' + fmtRaw(lbTot), 'ok'); return; }
+    var f = $('ed-a'), old = f.value; f.value = rest; var r;
+    try { r = cap(); } catch (err) { f.value = old; rollback(); throw err; }
+    if (r === false) { f.value = old; rollback(); return false; }
+    var last = e.dist[e.dist.length - 1]; if (last) { last.liabPaid = lbTot; saveData(); }
+  }
+
+  /* ---- (6) استرداد التحويلات المُوزَّعة على الورثة (من سجل التوزيعات أو عند حذف وارد) ---- */
+  function distUndoCore(e, d) {
+    (d.items || []).forEach(function (i) { delTxById(i.txId); });
+    e.dist = (e.dist || []).filter(function (x) { return x.id !== d.id; });
+  }
+  window.estDistUndo = function (id, did) {
+    var e = estOf(id), d = (e.dist || []).find(function (x) { return x.id === did; }); if (!d) return;
+    var lst = (d.items || []).map(function (i) { return i.heir + ' ' + fmtRaw(i.amount); }).join('، ');
+    if (!confirm('استرداد توزيع ' + d.date + ' (' + fmtRaw(d.total) + ' ' + d.cur + ')؟\nتُحذف تحويلات الورثة (' + lst + ') ويعود المبلغ إلى حساب المتوفى.\nملاحظة: سداد الالتزامات الذي تم في التوزيع نفسه لا يتأثر، ويُسترجع من «كشف الدائن» أو سجل الالتزام.')) return;
+    distUndoCore(e, d); saveData(); toast('استُرد التوزيع', 'ok');
+  };
+  function distLogHtml(e) {
+    var D = e.dist || []; if (!D.length) return '';
+    var lock = (typeof estLocked === 'function') && estLocked(e);
+    return '<details class="text-xs"><summary class="cursor-pointer font-bold">سجل التوزيعات (' + D.length + ')</summary>' + D.slice().reverse().map(function (d) {
+      return '<div class="py-1 border-b flex items-start justify-between gap-2"><span>' + esc(d.date) + ' · ' + fmt(d.total) + ' ' + esc(d.cur) + ' من «' + esc(d.account) + '»: ' + (d.items || []).map(function (i) { return esc(i.heir) + ' ' + fmt(i.amount); }).join(' · ') + (d.liabPaid ? ' · <span class="text-amber-700">سداد التزامات ' + fmt(d.liabPaid) + '</span>' : '') + '</span>' +
+        '<button class="px-2 py-1 bg-amber-50 text-amber-800 rounded-lg font-bold whitespace-nowrap" ' + (lock ? 'disabled' : '') + ' onclick="estDistUndo(\'' + e.id + '\',\'' + d.id + '\')">↩️ استرداد</button></div>';
+    }).join('') + '</details>';
+  }
+  var _ec2 = estCard;
+  estCard = function (e) {
+    var h = _ec2.apply(this, arguments);
+    return h.replace(/<details class="text-xs"><summary class="cursor-pointer font-bold">سجل التوزيعات[\s\S]*?<\/details>/, function () { return distLogHtml(e); });
+  };
+  var _eid = estIncomeDel;
+  estIncomeDel = function (id, txId) {
+    var e = estOf(id), t = findTxL(txId); if (!t) return;
+    var cur = t.currency, date = t.date;
+    _eid(id, txId);
+    if (findTxL(txId)) return;                                    // أُلغي الحذف
+    var ds = (e.dist || []).filter(function (d) { return d.cur === cur; }); if (!ds.length) return;
+    var rows = ds.slice().reverse().map(function (d) {
+      return '<label class="flex items-start gap-2 text-xs border rounded-xl p-2"><input type="checkbox" class="du-ck mt-1" data-did="' + d.id + '"> <span>' + esc(d.date) + ' · ' + fmt(d.total) + ' ' + esc(d.cur) + ': ' + (d.items || []).map(function (i) { return esc(i.heir) + ' ' + fmt(i.amount); }).join(' · ') + '</span></label>';
+    }).join('');
+    dynModal('↩️ هل تريد استرداد ما حُوِّل للورثة؟', '<p class="eq-hint">حُذف الوارد. إن كنت وزّعت منه على الورثة فاختر التوزيعات التي تريد استردادها (تُحذف تحويلاتها ويعود المبلغ إلى حساب المتوفى). اترك الكل بلا تحديد إن لم ترد استرداد شيء.</p><div class="space-y-2">' + rows + '</div>', 'استرداد المحدد', function () {
+      var ids = [].slice.call(document.querySelectorAll('.du-ck')).filter(function (x) { return x.checked; }).map(function (x) { return x.dataset.did; });
+      if (!ids.length) return;
+      ids.forEach(function (did) { var d = (e.dist || []).find(function (x) { return x.id === did; }); if (d) distUndoCore(e, d); });
+      saveData(); toast('استُرد ' + ids.length + ' توزيع', 'ok');
+    });
+  };
+})();
+
+</script>
+<script id="ownsplit-js">
+/* ===== v7.28: تجزئة مصروف/إيداع على أكثر من صاحب مال (حركة مستقلة لكل صاحب بمبلغه) ===== */
+(function () {
+  'use strict';
+  var OS = { on: false, mode: 'eq', rows: [], viaMode: 'same', via: '' };
+  function total() { return round2(parseFloat($('tx-amount').value) || 0); }
+  function owners() { return (appData.users || []).map(function (u) { return u.name; }); }
+  function txType() { var t = $('tx-type'); return t ? t.value : ''; }
+  function visible() { return typeof isMain === 'function' && isMain() && (txType() === 'صرف' || txType() === 'إيداع'); }
+
+  /* حساب الأجزاء حسب الطريقة */
+  function parts() {
+    var T = total(), R = OS.rows, n = R.length, used = 0, i, out = [];
+    if (!n) return out;
+    if (OS.mode === 'eq') {
+      var base = Math.floor(T * 100 / n) / 100;
+      for (i = 0; i < n; i++) { var a = i === n - 1 ? round2(T - used) : base; used = round2(used + a); out.push({ owner: R[i].owner, amt: a }); }
+    } else if (OS.mode === 'pct') {
+      var sp = R.reduce(function (t, r) { return t + (+r.v || 0); }, 0);
+      for (i = 0; i < n; i++) { var b = round2(T * (+R[i].v || 0) / 100); if (i === n - 1 && Math.abs(sp - 100) < 0.0001) b = round2(T - used); used = round2(used + b); out.push({ owner: R[i].owner, amt: b }); }
+    } else {
+      for (i = 0; i < n; i++) out.push({ owner: R[i].owner, amt: round2(+R[i].v || 0) });
+    }
+    return out;
+  }
+  function check() {
+    var T = total(), P = parts(), sum = round2(P.reduce(function (t, p) { return t + p.amt; }, 0)), seen = {}, msg = '';
+    if (!(T > 0)) msg = 'أدخل المبلغ الإجمالي أولاً';
+    else if (P.length < 2) msg = 'اختر صاحبي مال على الأقل';
+    else if (P.some(function (p) { return !(p.amt > 0); })) msg = 'لكل صاحب مال مبلغ أكبر من صفر';
+    else if (P.some(function (p) { if (seen[p.owner]) return true; seen[p.owner] = 1; return false; })) msg = 'صاحب مال مكرر';
+    else if (Math.abs(sum - T) > 0.005) msg = 'مجموع الأجزاء ' + fmtRaw(sum) + ' ولا يساوي ' + fmtRaw(T) + ' (الفرق ' + fmtRaw(round2(T - sum)) + ')';
+    return { ok: !msg, msg: msg, sum: sum, T: T, P: P };
+  }
+
+  /* الواجهة */
+  function ensureWrap() {
+    var w = document.getElementById('own-split-wrap'); if (w) return w;
+    var anchor = document.getElementById('split-wrap-tx') || document.getElementById('field-party'); if (!anchor) return null;
+    w = document.createElement('div'); w.id = 'own-split-wrap'; w.style.display = 'none'; w.className = 'space-y-2';
+    anchor.insertAdjacentElement('afterend', w); return w;
+  }
+  function render() {
+    var w = ensureWrap(); if (!w) return;
+    if (!visible()) { OS.on = false; w.style.display = 'none'; return; }
+    w.style.display = 'block';
+    if (!OS.on) { w.innerHTML = '<button type="button" id="own-split-btn" onclick="osToggle()" class="chip text-xs">👥 تجزئة على أكثر من صاحب مال</button>'; return; }
+    var U = owners(), h = '<div class="border-2 border-teal-300 rounded-2xl p-3 space-y-2 bg-teal-50/40">' +
+      '<div class="flex items-center justify-between"><b class="text-xs">👥 تجزئة ' + (txType() === 'إيداع' ? 'الإيداع' : 'المصروف') + ' على أصحاب المال</b><button type="button" class="text-xs text-rose-600 font-bold" onclick="osToggle()">↩️ إلغاء التجزئة</button></div>' +
+      '<div class="grid grid-cols-3 gap-1 text-xs"><button type="button" class="chip ' + (OS.mode === 'eq' ? 'on' : '') + ' py-1" onclick="osMode(\'eq\')">بالتساوي</button><button type="button" class="chip ' + (OS.mode === 'amt' ? 'on' : '') + ' py-1" onclick="osMode(\'amt\')">بالمبالغ</button><button type="button" class="chip ' + (OS.mode === 'pct' ? 'on' : '') + ' py-1" onclick="osMode(\'pct\')">بالنسب %</button></div>';
+    var P = parts();
+    OS.rows.forEach(function (r, i) {
+      h += '<div class="flex items-center gap-2"><select class="input-field flex-1 text-sm" onchange="osOwner(' + i + ',this.value)">' + U.map(function (u) { return '<option value="' + esc(u) + '"' + (u === r.owner ? ' selected' : '') + '>' + esc(u) + '</option>'; }).join('') + '</select>' +
+        (OS.mode === 'eq' ? '' : '<input type="number" step="0.01" min="0" class="input-field w-24 text-sm" placeholder="' + (OS.mode === 'pct' ? '%' : 'المبلغ') + '" value="' + (r.v === '' || r.v == null ? '' : r.v) + '" oninput="osVal(' + i + ',this.value)">') +
+        '<b class="text-xs w-20 text-left" id="os-amt-' + i + '">' + fmt((P[i] || {}).amt || 0) + '</b>' +
+        (OS.rows.length > 2 ? '<button type="button" class="text-rose-600 px-1" onclick="osDel(' + i + ')">✕</button>' : '') + '</div>';
+    });
+    h += '<div class="flex items-center justify-between"><button type="button" class="btn-secondary text-xs px-3 py-1" onclick="osAdd()">＋ صاحب مال</button><span id="os-status" class="text-xs font-bold"></span></div>' +
+      '<div class="border-t pt-2 space-y-1"><div class="text-xs font-bold">من أي تطبيق نُفِّذت؟</div>' +
+      '<select class="input-field text-sm" onchange="osViaMode(this.value)"><option value="same"' + (OS.viaMode === 'same' ? ' selected' : '') + '>كلها نُفِّذت من تطبيق واحد (صاحب مال واحد صرف عن الجميع)</option><option value="each"' + (OS.viaMode === 'each' ? ' selected' : '') + '>كل صاحب مال نفّذ حصته من تطبيقه</option></select>' +
+      (OS.viaMode === 'same' ? '<select class="input-field text-sm" onchange="osVia(this.value)">' + U.map(function (u) { return '<option value="' + esc(u) + '"' + (u === OS.via ? ' selected' : '') + '>' + esc(u) + '</option>'; }).join('') + '</select>' : '') +
+      '</div><p class="eq-hint">تُنشأ حركة مستقلة لكل صاحب مال بمبلغه (في حسابه)، وتُربط معاً ويمكن حذفها معاً. الحساب والتصنيف والتاريخ كما في النموذج.</p></div>';
+    w.innerHTML = h; status();
+  }
+  function status() {
+    var s = document.getElementById('os-status'); if (!s) return;
+    var c = check(), P = c.P; P.forEach(function (p, i) { var e = document.getElementById('os-amt-' + i); if (e) e.textContent = fmt(p.amt); });
+    s.textContent = c.ok ? '✅ المجموع ' + fmtRaw(c.sum) : '⚠️ ' + c.msg; s.className = 'text-xs font-bold ' + (c.ok ? 'text-emerald-700' : 'text-amber-700');
+  }
+  window.osToggle = function () {
+    if (!OS.on && typeof SPLIT !== 'undefined' && SPLIT.tx && SPLIT.tx.on) { toast('ألغِ تجزئة الأصناف أولاً (لا يمكن الجمع بينهما)', 'warn'); return; }
+    OS.on = !OS.on;
+    if (OS.on) { var U = owners(), o1 = ($('tx-owner') || {}).value || U[0], o2 = U.find(function (u) { return u !== o1; }) || U[0]; OS.rows = [{ owner: o1, v: '' }, { owner: o2, v: '' }]; OS.mode = 'eq'; OS.viaMode = 'same'; OS.via = o1; }
+    render();
+  };
+  window.osMode = function (m) { OS.mode = m; OS.rows.forEach(function (r) { r.v = ''; }); render(); };
+  window.osOwner = function (i, v) { OS.rows[i].owner = v; status(); };
+  window.osVal = function (i, v) { OS.rows[i].v = v; status(); };
+  window.osAdd = function () { var U = owners(), used = OS.rows.map(function (r) { return r.owner; }); OS.rows.push({ owner: U.find(function (u) { return used.indexOf(u) < 0; }) || U[0], v: '' }); render(); };
+  window.osDel = function (i) { OS.rows.splice(i, 1); render(); };
+  window.osViaMode = function (v) { OS.viaMode = v; render(); };
+  window.osVia = function (v) { OS.via = v; };
+
+  /* الحفظ: نفّذ الحفظ الأصلي لكل صاحب مال بنفس بيانات النموذج */
+  var _pts = processTxSave;
+  processTxSave = function (type, receipt) {
+    if (!OS.on || !visible()) return _pts(type, receipt);
+    if (typeof SPLIT !== 'undefined' && SPLIT.tx && SPLIT.tx.on) { toast('ألغِ تجزئة الأصناف أولاً', 'err'); return; }
+    var c = check(); if (!c.ok) { toast(c.msg, 'err'); return; }
+    var form = $('tx-form'), els = [].slice.call(form.elements);
+    var snap = els.map(function (e) { return { v: e.value, c: e.checked, t: e.type }; });
+    function restore() { els.forEach(function (e, i) { if (snap[i].t === 'file') return; if (snap[i].t === 'checkbox' || snap[i].t === 'radio') e.checked = snap[i].c; else e.value = snap[i].v; }); try { toggleTxFields(); } catch (x) { } }
+    var grp = 'sp' + uid(), made = [], firstErr = '', _toast = window.toast, _show = window.showTab, N = c.P.length, T = c.T, ok = true;
+    function cleanup() { window.toast = _toast; window.showTab = _show; }
+    for (var i = 0; i < N; i++) {
+      var last = i === N - 1, before = appData.transactions.length;
+      $('tx-amount').value = c.P[i].amt; if ($('tx-owner')) $('tx-owner').value = c.P[i].owner;
+      if ($('tx-via')) $('tx-via').value = OS.viaMode === 'each' ? '' : (OS.via === c.P[i].owner ? '' : OS.via);
+      if (!last) { window.toast = function (m, k) { if (k === 'err' && !firstErr) firstErr = m; }; window.showTab = function () { }; }
+      else { cleanup(); }
+      try { _pts(type, receipt); } catch (err) { cleanup(); ok = false; firstErr = firstErr || err.message; break; }
+      if (!last) cleanup();
+      if (appData.transactions.length <= before) { ok = false; break; }
+      var t = appData.transactions[appData.transactions.length - 1];
+      t.splitGrp = grp; t.splitTotal = T; t.splitN = N; t.notes = (t.notes ? t.notes + ' · ' : '') + 'جزء من حركة مجزّأة على ' + N + ' (الإجمالي ' + fmtRaw(T) + ')';
+      made.push(t.id);
+      if (!last) restore();
+    }
+    cleanup();
+    if (!ok) {
+      appData.transactions = appData.transactions.filter(function (t) { return made.indexOf(t.id) < 0; });
+      saveData(); restore(); toast(firstErr || 'تعذّر تسجيل التجزئة — لم يُسجَّل شيء', 'err'); return;
+    }
+    saveData();
+    OS.on = false; OS.rows = []; render();
+    toast('تُجزِّئت الحركة على ' + N + ' أصحاب مال: ' + c.P.map(function (p) { return p.owner + ' ' + fmtRaw(p.amt); }).join(' · '), 'ok', 6000);
+  };
+
+  /* حذف جزء من تجزئة: اعرض حذف الكل */
+  var _dt = deleteTx;
+  deleteTx = function (id) {
+    var tx = appData.transactions.find(function (t) { return t.id === id; });
+    if (tx && tx.splitGrp) {
+      var G = appData.transactions.filter(function (t) { return t.splitGrp === tx.splitGrp; });
+      if (G.length > 1 && confirm('هذه الحركة جزء من حركة مجزّأة على ' + G.length + ' أصحاب مال (الإجمالي ' + fmtRaw(tx.splitTotal || 0) + ').\nموافق = حذف كل الأجزاء معاً · إلغاء = حذف هذا الجزء فقط')) {
+        if (!isMain()) return;
+        G.forEach(function (t) { try { if (hasReserveUse(t)) revertAllReserve(t); } catch (e) { } });
+        appData.transactions = appData.transactions.filter(function (t) { return t.splitGrp !== tx.splitGrp; });
+        saveData(); toast('حُذفت كل أجزاء الحركة المجزّأة', 'ok'); return;
+      }
+    }
+    return _dt(id);
+  };
+
+  /* ربط */
+  var _tf = toggleTxFields;
+  toggleTxFields = function () { var r = _tf.apply(this, arguments); try { render(); } catch (e) { } return r; };
+  document.addEventListener('input', function (e) { if (e.target && e.target.id === 'tx-amount' && OS.on) status(); });
+  setTimeout(function () { try { render(); } catch (e) { } }, 300);
+})();
+
+</script>
+<script id="budgetext-js">
+/* ===== v7.29: تمديد سقف منتهٍ (إزاحة الدورة): يعود نشطاً وتُزاح الفترات التالية بنفس عدد الأيام ===== */
+(function () {
+  'use strict';
+  function chainAfter(b) { // السقوف المتجددة منه: ابنه ثم حفيده...
+    var out = [], cur = b, g = 0;
+    while (g++ < 200) { var c = appData.budgets.find(function (x) { return x.renewedFrom === cur.id; }); if (!c) break; out.push(c); cur = c; }
+    return out;
+  }
+  function plan(b, n) {
+    var newEnd = addDays(b.periodEnd, n), kids = chainAfter(b);
+    return { newEnd: newEnd, kids: kids.map(function (k) { return { k: k, s: addDays(k.periodStart, n), e: addDays(k.periodEnd, n) }; }) };
+  }
+  window.budgetExtPrev = function (id) {
+    var b = appData.budgets.find(function (x) { return x.id === id; }), box = $('bx-prev'); if (!b || !box) return;
+    var n = parseInt($('bx-n').value, 10), t = todayStr();
+    if (!(n >= 1 && n <= 60)) { box.innerHTML = '<span class="text-amber-700">أدخل عدد أيام بين 1 و60</span>'; return; }
+    var p = plan(b, n), h = '<div>نهاية هذا السقف: <b>' + esc(b.periodEnd) + '</b> ← <b>' + esc(p.newEnd) + '</b></div>';
+    if (p.newEnd < t) h += '<div class="text-rose-600 font-bold">⚠️ النهاية الجديدة قبل اليوم (' + esc(t) + ') فسينتهي السقف ثانية. زِد الأيام.</div>';
+    p.kids.forEach(function (x) { h += '<div class="text-slate-600">السقف التالي: ' + esc(x.k.periodStart) + ' → ' + esc(x.k.periodEnd) + ' ← <b>' + esc(x.s) + ' → ' + esc(x.e) + '</b></div>'; });
+    if (!p.kids.length) h += '<div class="text-slate-500">لا سقف تالٍ تجدّد منه؛ يتغيّر هذا السقف فقط.</div>';
+    box.innerHTML = h;
+  };
+  window.budgetExtend = function (id) {
+    var b = appData.budgets.find(function (x) { return x.id === id; }); if (!b || !b.periodStart) return;
+    dynModal('⏳ تمديد سقف: ' + b.category, '<p class="eq-hint">يعود السقف «نشطاً» وتُمدَّد نهايته، وتُزاح الفترات التالية (التي تجدّدت منه) بنفس عدد الأيام فلا تتداخل، وتبقى مدة كل فترة كاملة. مصاريف أيام التمديد تُحسب على هذا السقف.</p>' +
+      '<div><label class="block mb-1 text-xs font-bold text-slate-700">عدد أيام التمديد</label><input id="bx-n" type="number" min="1" max="60" class="input-field" value="5" oninput="budgetExtPrev(' + id + ')"></div>' +
+      '<div id="bx-prev" class="text-xs space-y-1 bg-slate-50 rounded-xl p-3"></div>', 'تمديد', function () {
+        var n = parseInt($('bx-n').value, 10); if (!(n >= 1 && n <= 60)) { toast('أدخل عدد أيام بين 1 و60', 'err'); return false; }
+        var p = plan(b, n); if (p.newEnd < todayStr()) { toast('النهاية الجديدة قبل اليوم — زِد الأيام', 'err'); return false; }
+        (b.extensions = b.extensions || []).push({ at: todayStr(), days: n, oldEnd: b.periodEnd });
+        p.kids.forEach(function (x) { x.k.periodStart = x.s; x.k.periodEnd = x.e; });
+        b.periodEnd = p.newEnd; b.status = 'نشط';
+        if (p.kids.length) b.autoRenew = false;   // سقفه التالي موجود؛ لا نُنشئ نسخة مكرَّرة عند انتهائه
+        saveData(); toast('مُدِّد السقف ' + n + ' أيام حتى ' + p.newEnd + (p.kids.length ? ' وأُزيحت الفترات التالية' : ''), 'ok');
+      });
+    budgetExtPrev(id);
+  };
+  var _bec = budgetEndedCard;
+  budgetEndedCard = function (b) {
+    var h = _bec.apply(this, arguments); if (!b.periodStart) return h;
+    var btn = '<div class="pt-1"><button class="btn-secondary text-xs px-3 py-1.5" onclick="budgetExtend(' + b.id + ')">⏳ تمديد (إعادة فتح)</button></div>';
+    return h.replace(/<\/div>\s*$/, btn + '</div>');
+  };
+})();
+
+</script>
+<script id="uitweaks-js">
+/* ===== v7.29: إخفاء بند «قراءة إيصال/إشعار بنكي» من شاشة تسجيل الحركة ===== */
+(function () {
+  var st = document.createElement('style'); st.id = 'ui-hide-scan'; st.textContent = '#scan-box{display:none !important}'; document.head.appendChild(st);
+})();
 
 </script>
 </body>
