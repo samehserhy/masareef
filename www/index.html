@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <title>برنامج المصاريف اليومي — v7.29</title>
+    <title>برنامج المصاريف اليومي — v7.31</title>
     <meta name="theme-color" content="#0d9488">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -3483,7 +3483,7 @@ html { overflow-x: hidden; }
         </div>
     </div>
 
-    <div class="text-center text-[11px] text-slate-400 font-bold py-4" dir="ltr">برنامج المصاريف اليومي — v7.29 (النسخة · الإصدار)</div>
+    <div class="text-center text-[11px] text-slate-400 font-bold py-4" dir="ltr">برنامج المصاريف اليومي — v7.31 (النسخة · الإصدار)</div>
     <div id="toast-box"></div>
 
 
@@ -3599,7 +3599,7 @@ html { overflow-x: hidden; }
 /* =====================================================================
    برنامج المصاريف اليومي — الجزء 1: الأساسيات، البيانات، لوحة المتابعة، تسجيل الحركات
    ===================================================================== */
-const APP_VERSION = '7.29';
+const APP_VERSION = '7.31';
 const isNativeApp = () => { try { return !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()); } catch (e) { return false; } };
 const nativePlugin = n => { try { return (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins[n]) || null; } catch (e) { return null; } };
 const LS_KEY = 'my_wallet_data_v2';
@@ -4918,7 +4918,7 @@ function renderHistory() {
         if (search && !((t.party || '') + ' ' + (t.description || '') + ' ' + (t.notes || '') + ' ' + (t.tags || []).join(' ') + ' ' + (t.via || '')).toLowerCase().includes(search)) return false;
         if (tagF && !(t.tags || []).includes(tagF)) return false;
         if (cat && cat !== ALL_CAT && !catParts(t).some(p => p.category === cat)) return false;
-        if (type && t.type !== type) return false;
+        if (type && !(t.type === type || (type === 'goal_saving' && t.goalFlow))) return false;
         if (accF && accNameOf(t) !== accF && t.fromAccount !== accF && t.toAccount !== accF) return false;
         if (bkF && !bucketMatch(t, bkF)) return false;
         const vF = $('filter-via') ? $('filter-via').value : ''; if (vF && (vF === '__me' ? !!t.via : t.via !== vF)) return false;
@@ -9911,6 +9911,7 @@ try { demoApplyUi(); } catch (e) { console.error('demo', e); }
     while (g++ < 200) { var c = appData.budgets.find(function (x) { return x.renewedFrom === cur.id; }); if (!c) break; out.push(c); cur = c; }
     return out;
   }
+  function minDays(b) { return Math.max(1, daysBetween(b.periodEnd, todayStr())); }
   function plan(b, n) {
     var newEnd = addDays(b.periodEnd, n), kids = chainAfter(b);
     return { newEnd: newEnd, kids: kids.map(function (k) { return { k: k, s: addDays(k.periodStart, n), e: addDays(k.periodEnd, n) }; }) };
@@ -9920,18 +9921,18 @@ try { demoApplyUi(); } catch (e) { console.error('demo', e); }
     var n = parseInt($('bx-n').value, 10), t = todayStr();
     if (!(n >= 1 && n <= 60)) { box.innerHTML = '<span class="text-amber-700">أدخل عدد أيام بين 1 و60</span>'; return; }
     var p = plan(b, n), h = '<div>نهاية هذا السقف: <b>' + esc(b.periodEnd) + '</b> ← <b>' + esc(p.newEnd) + '</b></div>';
-    if (p.newEnd < t) h += '<div class="text-rose-600 font-bold">⚠️ النهاية الجديدة قبل اليوم (' + esc(t) + ') فسينتهي السقف ثانية. زِد الأيام.</div>';
+    if (p.newEnd < t) h += '<div class="text-rose-600 font-bold">⚠️ النهاية الجديدة قبل اليوم (' + esc(t) + ') فسينتهي السقف ثانية. الحد الأدنى للتمديد ' + minDays(b) + ' يوماً (ليصل إلى اليوم).</div>';
     p.kids.forEach(function (x) { h += '<div class="text-slate-600">السقف التالي: ' + esc(x.k.periodStart) + ' → ' + esc(x.k.periodEnd) + ' ← <b>' + esc(x.s) + ' → ' + esc(x.e) + '</b></div>'; });
     if (!p.kids.length) h += '<div class="text-slate-500">لا سقف تالٍ تجدّد منه؛ يتغيّر هذا السقف فقط.</div>';
     box.innerHTML = h;
   };
   window.budgetExtend = function (id) {
     var b = appData.budgets.find(function (x) { return x.id === id; }); if (!b || !b.periodStart) return;
-    dynModal('⏳ تمديد سقف: ' + b.category, '<p class="eq-hint">يعود السقف «نشطاً» وتُمدَّد نهايته، وتُزاح الفترات التالية (التي تجدّدت منه) بنفس عدد الأيام فلا تتداخل، وتبقى مدة كل فترة كاملة. مصاريف أيام التمديد تُحسب على هذا السقف.</p>' +
-      '<div><label class="block mb-1 text-xs font-bold text-slate-700">عدد أيام التمديد</label><input id="bx-n" type="number" min="1" max="60" class="input-field" value="5" oninput="budgetExtPrev(' + id + ')"></div>' +
+    dynModal('⏳ تمديد سقف: ' + b.category, '<p class="eq-hint">انتهى هذا السقف في ' + esc(b.periodEnd) + '. يجب أن يصل التمديد إلى اليوم على الأقل (الحد الأدنى ' + minDays(b) + ' يوماً). يعود السقف «نشطاً» وتُمدَّد نهايته، وتُزاح الفترات التالية (التي تجدّدت منه) بنفس عدد الأيام فلا تتداخل، وتبقى مدة كل فترة كاملة. مصاريف أيام التمديد تُحسب على هذا السقف.</p>' +
+      '<div><label class="block mb-1 text-xs font-bold text-slate-700">عدد أيام التمديد</label><input id="bx-n" type="number" min="1" max="60" class="input-field" value="' + minDays(b) + '" oninput="budgetExtPrev(' + id + ')"></div>' +
       '<div id="bx-prev" class="text-xs space-y-1 bg-slate-50 rounded-xl p-3"></div>', 'تمديد', function () {
         var n = parseInt($('bx-n').value, 10); if (!(n >= 1 && n <= 60)) { toast('أدخل عدد أيام بين 1 و60', 'err'); return false; }
-        var p = plan(b, n); if (p.newEnd < todayStr()) { toast('النهاية الجديدة قبل اليوم — زِد الأيام', 'err'); return false; }
+        var p = plan(b, n); if (p.newEnd < todayStr()) { toast('النهاية الجديدة قبل اليوم — الحد الأدنى ' + minDays(b) + ' يوماً', 'err'); return false; }
         (b.extensions = b.extensions || []).push({ at: todayStr(), days: n, oldEnd: b.periodEnd });
         p.kids.forEach(function (x) { x.k.periodStart = x.s; x.k.periodEnd = x.e; });
         b.periodEnd = p.newEnd; b.status = 'نشط';
@@ -9953,6 +9954,521 @@ try { demoApplyUi(); } catch (e) { console.error('demo', e); }
 /* ===== v7.29: إخفاء بند «قراءة إيصال/إشعار بنكي» من شاشة تسجيل الحركة ===== */
 (function () {
   var st = document.createElement('style'); st.id = 'ui-hide-scan'; st.textContent = '#scan-box{display:none !important}'; document.head.appendChild(st);
+})();
+
+</script>
+<script id="dash731-js">
+/* =====================================================================
+   v7.31 — لوحة المتابعة + الأهداف
+   1) حذف بطاقة «المصاريف حسب التصنيف (هذا الشهر)» (الرسم الدائري)
+   2) لوحة الأمانات الخارجية (إجمالي حسب المالك والعملة + بطاقات الأصدقاء + سجل الحركات)
+   3) بطاقة ملخص المصاريف فوق التوقعات المالية (اليوم/أمس/هذا الأسبوع/الأسبوع الماضي/الشهر)
+   4) الأهداف: نقل داخلي من «مصاريف» إلى نوع تخصيص «الأهداف»
+   ===================================================================== */
+(function () {
+    'use strict';
+
+    /* ---------- أنماط ---------- */
+    var css = document.createElement('style'); css.id = 'dash731-css';
+    css.textContent = [
+        '.d7-hero{background:linear-gradient(150deg,#0f8a6d 0%,#0b5f7a 100%);color:#fff;border-radius:22px;padding:16px;box-shadow:0 10px 30px -12px rgba(15,80,70,.35);display:flex;flex-direction:column;gap:12px}',
+        '.d7-top{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}',
+        '.d7-top h3{font-size:17px;font-weight:900;margin:0}',
+        '.d7-own{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;background:rgba(255,255,255,.16);padding:5px 10px;border-radius:12px}',
+        '.d7-own select{background:transparent;color:#fff;font-weight:800;border:0;outline:0;font-family:inherit;font-size:12px;cursor:pointer}',
+        '.d7-own select option{color:#12302b}',
+        '.d7-seg{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;background:rgba(255,255,255,.16);padding:4px;border-radius:14px}',
+        '.d7-seg button{font:inherit;font-weight:800;font-size:12px;border:0;background:transparent;color:#fff;padding:9px 2px;border-radius:10px;cursor:pointer;min-width:0;white-space:nowrap}',
+        '.d7-seg button.on{background:#fff;color:#0b5f7a}',
+        '.d7-range{font-size:12px;opacity:.9;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}',
+        '.d7-cur{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}',
+        '.d7-cb{background:rgba(255,255,255,.13);border-radius:16px;padding:12px 14px;min-width:0}',
+        '.d7-cb.z{opacity:.55}',
+        '.d7-cn{font-size:12px;opacity:.9;display:flex;justify-content:space-between;gap:6px}',
+        '.d7-big{font-size:26px;font-weight:900;line-height:1.25;margin-top:2px;font-variant-numeric:tabular-nums}',
+        '.d7-parts{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}',
+        '.d7-parts span{font-size:11px;font-weight:700;background:rgba(255,255,255,.18);padding:2px 8px;border-radius:99px}',
+        '.d7-dep{font-size:12.5px;margin-top:6px;opacity:.95}',
+        '.d7-note{font-size:11px;opacity:.8}',
+        '.d7-panel{background:#fff;border:2px solid #e9d5ff;border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:14px;box-shadow:0 1px 3px rgba(0,0,0,.06)}',
+        '.d7-ph{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}',
+        '.d7-ph h3{font-size:17px;font-weight:900;color:#581c87;margin:0}',
+        '.d7-sub{font-size:12px;color:#6b7280;font-weight:700}',
+        '.d7-tabs{display:flex;gap:4px;background:#f3f4f6;padding:3px;border-radius:10px}',
+        '.d7-tabs button{font:inherit;font-size:12px;font-weight:800;border:0;background:transparent;color:#6b7280;padding:5px 12px;border-radius:8px;cursor:pointer}',
+        '.d7-tabs button.on{background:#fff;color:#111827;box-shadow:0 1px 4px rgba(0,0,0,.12)}',
+        '.d7-tbl{width:100%;border-collapse:collapse;font-size:13px}',
+        '.d7-tbl th{background:#faf5ff;color:#581c87;font-weight:800;padding:8px 10px;text-align:right;border-bottom:1px solid #e9d5ff}',
+        '.d7-tbl td{padding:8px 10px;border-bottom:1px solid #f3e8ff;font-variant-numeric:tabular-nums}',
+        '.d7-tbl tr.tot td{font-weight:900;background:#faf5ff}',
+        '.d7-scroll{overflow-x:auto}',
+        '.d7-grp{border:1px solid #e9d5ff;border-radius:14px;padding:12px;background:#fdfaff;display:flex;flex-direction:column;gap:8px}',
+        '.d7-gh{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}',
+        '.d7-gh b{font-size:15px;color:#3b0764}',
+        '.d7-chips{display:flex;gap:6px;flex-wrap:wrap}',
+        '.d7-chips span{font-size:12px;font-weight:800;background:#f3e8ff;color:#6b21a8;padding:3px 10px;border-radius:99px}',
+        '.d7-ti{background:#fff;border:1px solid #f3e8ff;border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px}',
+        '.d7-ti.done{opacity:.7;background:#f9fafb}',
+        '.d7-tih{display:flex;justify-content:space-between;gap:8px;align-items:flex-start;flex-wrap:wrap;font-size:13px}',
+        '.d7-amt{font-weight:900;color:#7e22ce;font-size:15px}',
+        '.d7-amt.ok{color:#047857}',
+        '.d7-bar{height:6px;border-radius:99px;background:#f3e8ff;overflow:hidden}',
+        '.d7-bar div{height:100%;background:#a855f7}',
+        '.d7-meta{font-size:11.5px;color:#6b7280;display:flex;gap:10px;flex-wrap:wrap;align-items:center}',
+        '.d7-meta .old{color:#b45309;font-weight:800}',
+        '.d7-btns{display:flex;gap:6px;flex-wrap:wrap}',
+        '.d7-btns button{font:inherit;font-size:12px;font-weight:800;border:1px solid #e9d5ff;background:#faf5ff;color:#6b21a8;padding:4px 10px;border-radius:10px;cursor:pointer}',
+        '.d7-hist{border-top:1px dashed #e9d5ff;padding-top:6px;display:flex;flex-direction:column;gap:4px;font-size:12.5px}',
+        '.d7-hist div{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}',
+        '.d7-empty{text-align:center;color:#9ca3af;font-size:13px;padding:18px 0}',
+        '.d7-gstrip{background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;border-radius:14px;padding:10px 14px;font-size:13px;font-weight:800}',
+        '.d7-ghist{border-top:1px dashed #cbd5e1;padding-top:8px;font-size:12px;display:flex;flex-direction:column;gap:3px}',
+        '.d7-ghist div{display:flex;justify-content:space-between;gap:8px}'
+    ].join('');
+    document.head.appendChild(css);
+
+    var DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+    var GOALS_BUCKET = 'الأهداف';
+    window.GOALS_BUCKET = GOALS_BUCKET;
+
+    /* =================================================================
+       1 + 2) إعادة هيكلة اللوحة
+       ================================================================= */
+    function restructure() {
+        var fc = $('forecast-section'); if (!fc || $('trust-panel')) return;
+        var chart = $('expensesDoughnutChart'), row = $('trust-summary-row');
+        var gridRow = chart ? chart.closest('.grid') : null, purple = row ? row.closest('.card') : null;
+        var panel = document.createElement('div'); panel.id = 'trust-panel'; panel.className = 'd7-panel'; panel.setAttribute('data-dm-sec', 'sec:trusts');
+        panel.innerHTML = '<div class="d7-ph"><h3>🤝 الأمانات المودعة خارجيًا</h3><div class="d7-tabs" id="trf-tabs"></div></div>' +
+            '<div id="trust-panel-body" class="space-y-4"></div>';
+        if (purple && purple.parentNode) { purple.parentNode.insertBefore(panel, purple); purple.remove(); }
+        else fc.parentNode.insertBefore(panel, fc);
+        if (gridRow) gridRow.remove();
+        var sum = document.createElement('div'); sum.id = 'sum-card'; sum.className = 'd7-hero'; sum.setAttribute('data-dm-sec', 'sec:sumcard');
+        fc.parentNode.insertBefore(sum, fc);
+    }
+
+    /* =================================================================
+       2) لوحة الأمانات
+       ================================================================= */
+    var TRF = 'open', TRX = {};
+    window.trf731 = function (v) { TRF = v; renderTrust731(); };
+    window.trx731 = function (id) { TRX[id] = !TRX[id]; renderTrust731(); };
+
+    function renderTrust731() {
+        var box = $('trust-panel-body'); if (!box) return;
+        var sc = dashScope(), today = todayStr();
+        var all = allMovements().filter(function (t) { return t.type === 'أمانة' && visible(t) && (!sc.owner || t.owner === sc.owner); });
+        var openL = all.filter(function (t) { return trustRemaining(t) > 0.004; });
+        var tabs = $('trf-tabs');
+        if (tabs) tabs.innerHTML = [['open', 'غير المستردة'], ['done', 'المستردة'], ['all', 'الكل']].map(function (a) {
+            return '<button type="button" class="' + (TRF === a[0] ? 'on' : '') + '" onclick="trf731(\'' + a[0] + '\')">' + a[1] + '</button>';
+        }).join('');
+
+        /* جدول: المالك × العملة (المتبقي عند الأصدقاء) */
+        var byOwner = {};
+        openL.forEach(function (t) { var o = t.owner || '-'; (byOwner[o] = byOwner[o] || {}); byOwner[o][t.currency] = round2((byOwner[o][t.currency] || 0) + trustRemaining(t)); });
+        var owners = Object.keys(byOwner), tot = {}, cur = appData.currencies.filter(function (c) { return openL.some(function (t) { return t.currency === c; }); });
+        var parties = {}; openL.forEach(function (t) { parties[fixArrow(t.party || '')] = 1; });
+        var oldest = openL.reduce(function (m, t) { return (!m || (t.date || '') < m) ? t.date : m; }, '');
+        var head = openL.length ? 'عند <b>' + Object.keys(parties).length + '</b> جهة · أقدم أمانة منذ <b>' + daysBetween(oldest, today) + '</b> يومًا (' + esc(oldest) + ')' : 'لا توجد أمانات قائمة';
+        var tbl = '';
+        if (owners.length) {
+            tbl = '<div class="d7-scroll"><table class="d7-tbl"><thead><tr><th>صاحب المال</th>' + cur.map(function (c) { return '<th>' + esc(curLabel(c)) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+                owners.map(function (o) {
+                    return '<tr><td><b>' + esc(o) + '</b></td>' + cur.map(function (c) { var v = byOwner[o][c] || 0; tot[c] = round2((tot[c] || 0) + v); return '<td>' + (v ? '<b>' + fmt(v) + '</b>' : '<span style="color:#d1d5db">—</span>') + '</td>'; }).join('') + '</tr>';
+                }).join('') +
+                (owners.length > 1 ? '<tr class="tot"><td>الإجمالي</td>' + cur.map(function (c) { return '<td>' + (tot[c] ? fmt(tot[c]) : '—') + '</td>'; }).join('') + '</tr>' : '') +
+                '</tbody></table></div>';
+        }
+
+        /* بطاقات الأصدقاء */
+        var list = all.filter(function (t) { var done = trustRemaining(t) <= 0.004; return TRF === 'all' || (TRF === 'open' ? !done : done); });
+        var groups = {};
+        list.forEach(function (t) { var k = fixArrow(t.party || '—'); (groups[k] = groups[k] || []).push(t); });
+        var names = Object.keys(groups).sort(function (a, b) {
+            var da = groups[a].map(function (t) { return t.date || ''; }).sort()[0], db = groups[b].map(function (t) { return t.date || ''; }).sort()[0];
+            return da.localeCompare(db);
+        });
+        var cards = names.map(function (n) {
+            var items = groups[n].slice().sort(function (a, b) { return (a.date || '').localeCompare(b.date || ''); });
+            var rem = {}; items.forEach(function (t) { var r = trustRemaining(t); if (r > 0.004) rem[t.currency] = round2((rem[t.currency] || 0) + r); });
+            var chips = Object.keys(rem).length ? Object.keys(rem).map(function (c) { return '<span>' + fmt(rem[c]) + ' ' + esc(c) + '</span>'; }).join('') : '<span style="background:#d1fae5;color:#065f46">✅ تم استردادها</span>';
+            return '<div class="d7-grp"><div class="d7-gh"><b>👤 ' + esc(n) + '</b><div class="d7-chips">' + chips + '</div></div>' + items.map(trustItem).join('') + '</div>';
+        }).join('');
+        box.innerHTML = '<div class="d7-sub">' + head + '</div>' + tbl + (cards || '<div class="d7-empty">لا توجد أمانات في هذا العرض</div>');
+    }
+    function trustItem(t) {
+        var rem = trustRemaining(t), done = rem <= 0.004, ret = +t.returned || 0, pct = t.amount > 0 ? Math.min(100, ret / t.amount * 100) : 0;
+        var age = daysBetween(t.date, todayStr());
+        var rets = allMovements().filter(function (x) { return x.trustReturnOf === t.id; }).sort(function (a, b) { return (a.date || '').localeCompare(b.date || ''); });
+        var linked = rets.reduce(function (s, x) { return s + (+x.amount || 0); }, 0);
+        var hist = '';
+        if (TRX[t.id]) {
+            hist = '<div class="d7-hist"><div><span>⬆️ إيداع الأمانة' + (t.recipientUser ? ' ← ' + esc(t.recipientUser) : '') + '</span><span><b>' + fmt(t.amount) + ' ' + esc(t.currency) + '</b> · ' + esc(t.date) + (receiptOf(t) ? ' <a href="#" onclick="viewReceipt(' + t.id + ');return false" style="color:#7e22ce;text-decoration:underline">📷</a>' : '') + '</span></div>' +
+                rets.map(function (x) { return '<div><span>↩️ استرداد</span><span><b>' + fmt(x.amount) + ' ' + esc(x.currency) + '</b> · ' + esc(x.date) + (receiptOf(x) ? ' <a href="#" onclick="viewReceipt(' + x.id + ');return false" style="color:#7e22ce;text-decoration:underline">📷</a>' : '') + '</span></div>'; }).join('') +
+                (ret - linked > 0.005 ? '<div><span>↩️ استرداد (بدون تفاصيل)</span><span><b>' + fmt(round2(ret - linked)) + ' ' + esc(t.currency) + '</b></span></div>' : '') +
+                (!rets.length && ret <= 0.005 ? '<div style="color:#9ca3af"><span>لا توجد استردادات بعد</span></div>' : '') + '</div>';
+        }
+        return '<div class="d7-ti' + (done ? ' done' : '') + '"><div class="d7-tih"><div><b>' + esc(t.date) + '</b> · ' + esc(t.owner || '') + (t.recipientUser ? ' ← ' + esc(t.recipientUser) : '') + '</div>' +
+            '<div class="d7-amt' + (done ? ' ok' : '') + '">' + (done ? '✅ مستردة' : fmt(rem) + ' ' + esc(t.currency)) + '</div></div>' +
+            '<div class="d7-bar"><div style="width:' + pct.toFixed(1) + '%"></div></div>' +
+            '<div class="d7-meta"><span>الأصل ' + fmt(t.amount) + '</span><span>مُسترد ' + fmt(ret) + '</span>' + (done ? '' : '<span class="' + (age > 60 ? 'old' : '') + '">منذ ' + age + ' يومًا</span>') + '</div>' +
+            '<div class="d7-btns"><button type="button" onclick="trx731(\'' + t.id + '\')">' + (TRX[t.id] ? '🔼 إخفاء الحركات' : '📜 الحركات') + '</button>' +
+            (isMain() && !done ? '<button type="button" onclick="trustReturn(\'' + t.id + '\')">↩️ استرداد</button>' : '') + '</div>' + hist + '</div>';
+    }
+
+    /* =================================================================
+       3) بطاقة ملخص المصاريف
+       ================================================================= */
+    var SUM = { p: 'today', o: '__all' };
+    var PKEYS = [['today', 'اليوم'], ['yest', 'أمس'], ['week', 'هذا الأسبوع'], ['last', 'الأسبوع الماضي'], ['month', 'الشهر']];
+    window.sum731 = function (k) { SUM.p = k; renderSum731(); };
+    window.sum731o = function (v) { SUM.o = v; renderSum731(); };
+
+    /** الأسبوع يبدأ السبت وينتهي الجمعة */
+    function periodRange(k) {
+        var t = todayStr(), dow = parseYMD(t).getDay(), ws = addDays(t, -((dow + 1) % 7));
+        if (k === 'today') return { from: t, to: t };
+        if (k === 'yest') { var y = addDays(t, -1); return { from: y, to: y }; }
+        if (k === 'week') return { from: ws, to: t };
+        if (k === 'last') return { from: addDays(ws, -7), to: addDays(ws, -1) };
+        return { from: t.slice(0, 8) + '01', to: t };
+    }
+    var isGoalContrib = function (t) { return t.goalFlow === true && t.type === 'تحويل' && t.toBucket === GOALS_BUCKET || t.type === 'goal_saving'; };
+    window.sumCalc731 = function (k, owner) {
+        var r = periodRange(k), out = {}, n = 0;
+        allMovements().filter(visible).forEach(function (t) {
+            var d = t.date || ''; if (d < r.from || d > r.to) return;
+            var own = t.type === 'تحويل' ? t.fromOwner : t.owner; if (owner && own !== owner) return;
+            var c = t.currency, s = out[c] = out[c] || { reg: 0, rec: 0, goal: 0, dep: 0 }, hit = true;
+            if (t.type === 'صرف') s.reg += t.amount;
+            else if (t.type === 'recurring_payment') s.rec += t.amount;
+            else if (isGoalContrib(t)) s.goal += t.amount;
+            else if (t.type === 'إيداع' && !t.trustReturnOf && !t.goalReturn && !/^إلغاء هدف/.test(t.party || '')) s.dep += t.amount;
+            else hit = false;
+            if (hit) n++;
+        });
+        return { r: r, by: out, n: n };
+    };
+    function rangeText(k, r) {
+        var dn = function (d) { return DAYS[parseYMD(d).getDay()]; };
+        if (r.from === r.to) return dn(r.from) + ' ' + r.from;
+        return 'من ' + dn(r.from) + ' ' + r.from + ' إلى ' + dn(r.to) + ' ' + r.to;
+    }
+    function usedCurs() { var u = {}; allMovements().filter(visible).forEach(function (t) { u[t.currency] = 1; }); var l = appData.currencies.filter(function (c) { return u[c]; }); return l.length ? l : appData.currencies.slice(0, 1); }
+    function renderSum731() {
+        var el = $('sum-card'); if (!el) return;
+        var main = isMain(), owner = main ? (SUM.o === '__all' ? null : SUM.o) : currentUser;
+        var R = sumCalc731(SUM.p, owner), cur = usedCurs();
+        var sel = main ? '<div class="d7-own"><span>👤 صاحب المال:</span><select id="sum-owner" onchange="sum731o(this.value)"><option value="__all">الجميع</option>' +
+            appData.users.map(function (u) { return '<option value="' + esc(u.name) + '"' + (SUM.o === u.name ? ' selected' : '') + '>' + esc(u.name) + '</option>'; }).join('') + '</select></div>' : '<div class="d7-own">👤 ' + esc(currentUser) + '</div>';
+        el.innerHTML = '<div class="d7-top"><h3>📊 ملخص المصاريف</h3>' + sel + '</div>' +
+            '<div class="d7-seg">' + PKEYS.map(function (p) { return '<button type="button" class="' + (SUM.p === p[0] ? 'on' : '') + '" onclick="sum731(\'' + p[0] + '\')">' + p[1] + '</button>'; }).join('') + '</div>' +
+            '<div class="d7-range"><span>' + rangeText(SUM.p, R.r) + '</span><span>' + R.n + ' حركة</span></div>' +
+            '<div class="d7-cur">' + cur.map(function (c) {
+                var s = R.by[c] || { reg: 0, rec: 0, goal: 0, dep: 0 }, total = round2(s.reg + s.rec + s.goal), z = (total === 0 && s.dep === 0);
+                var parts = (s.reg ? '<span>عادي ' + fmt(s.reg) + '</span>' : '') + (s.rec ? '<span>دفعات دورية ' + fmt(s.rec) + '</span>' : '') + (s.goal ? '<span>ادخار أهداف ' + fmt(s.goal) + '</span>' : '');
+                return '<div class="d7-cb' + (z ? ' z' : '') + '"><div class="d7-cn"><span>' + esc(curLabel(c)) + '</span><span>إجمالي الصرف</span></div><div class="d7-big">' + fmt(total) + '</div>' +
+                    '<div class="d7-parts">' + parts + '</div><div class="d7-dep">إيداع: <b>' + fmt(s.dep) + '</b></div></div>';
+            }).join('') + '</div>' +
+            '<div class="d7-note">يشمل الصرف العادي والدفعات الدورية وما نُقل للأهداف. لا يشمل التحويلات والأمانات والديون. الأسبوع من السبت إلى الجمعة.</div>';
+    }
+
+    /* =================================================================
+       ربط العرض بالتحديث
+       ================================================================= */
+    var _rd = renderDashboard;
+    renderDashboard = function () { _rd(); try { restructure(); renderTrust731(); renderSum731(); } catch (e) { console.error('dash731', e); } };
+
+    /* =================================================================
+       4) الأهداف — نوع تخصيص «الأهداف»
+       ================================================================= */
+    function ensureGoalsBucket() { if (!allBuckets().includes(GOALS_BUCKET)) { customBuckets().push(GOALS_BUCKET); return true; } return false; }
+    /** المتاح في «مصاريف» لحساب معيّن */
+    function goalAvail(owner, acc, cur) {
+        var s = 0; allMovements().forEach(function (t) { typeDeltas(t, BUCKET_DEFAULT).forEach(function (d) { if (d.owner === owner && d.account === acc && d.currency === cur) s += d.delta; }); });
+        return round2(s);
+    }
+    function goalSaved(g) {
+        var s = 0; allMovements().forEach(function (t) {
+            if (t.goalId !== g.id) return;
+            if (t.goalFlow && t.toBucket === GOALS_BUCKET) s += t.amount; else if (t.goalReturn || t.goalSpend) s -= t.amount;
+        });
+        return round2(s);
+    }
+    window.goalAvail = goalAvail; window.goalSaved = goalSaved;
+    function goalTxs(g) { return allMovements().filter(function (t) { return t.goalId === g.id; }).sort(function (a, b) { return (a.date || '').localeCompare(b.date || '') || a.id - b.id; }); }
+    function goalMove(g, amt, note, date) {
+        ensureGoalsBucket();
+        mkTx({ type: 'تحويل', amount: amt, currency: g.currency, fromOwner: g.ownerName, fromAccount: g.sourceName, toOwner: g.ownerName, toAccount: g.sourceName, toBucket: GOALS_BUCKET,
+            date: date || todayStr(), party: 'هدف: ' + g.goalName, description: 'تخصيص لهدف: ' + g.goalName, notes: note || '', goalId: g.id, goalFlow: true, equivalentCurrencies: {} });
+        g.currentSaved = goalSaved(g);
+    }
+    function goalBack(g, amt, why) {
+        mkTx({ type: 'تحويل', amount: amt, currency: g.currency, fromOwner: g.ownerName, fromAccount: g.sourceName, toOwner: g.ownerName, toAccount: g.sourceName, fromBucket: GOALS_BUCKET,
+            party: 'إرجاع من هدف: ' + g.goalName, description: why, notes: why, goalId: g.id, goalReturn: true, equivalentCurrencies: {} });
+        g.currentSaved = goalSaved(g);
+    }
+
+    window.goalPlan = function () {
+        var owner = $('goal-owner').value, acc = $('goal-source').value, cur = $('goal-currency').value;
+        var start = $('goal-start').value, end = $('goal-end').value, freq = $('goal-frequency').value, target = parseFloat($('goal-target').value);
+        if (!start || !end || !(target > 0)) return null;
+        var avail = goalAvail(owner, acc, cur), iv = $('goal-init') ? parseFloat($('goal-init').value) : 0, init = isNaN(iv) ? 0 : Math.max(0, iv);
+        var rem = round2(target - init), n = periodsCount(start, end, freq);
+        return { owner: owner, acc: acc, cur: cur, start: start, end: end, freq: freq, target: target, avail: avail, init: init, rem: rem, n: n, per: (n > 0 && rem > 0) ? round2(rem / n) : 0 };
+    };
+    window.goalInitMax = function () {
+        var tg = parseFloat($('goal-target').value) || 0, p = goalPlan0(); if (!p) return;
+        $('goal-init').value = Math.max(0, Math.min(p.avail, tg || p.avail)); updateGoalPreview();
+    };
+    function goalPlan0() { return { avail: goalAvail($('goal-owner').value, $('goal-source').value, $('goal-currency').value) }; }
+    function goalDup(name, owner) { var n = (name || '').trim().toLowerCase(); return appData.goals.some(function (g) { return g.ownerName === owner && (g.goalName || '').trim().toLowerCase() === n && g.status !== 'محقق'; }); }
+
+    window.updateGoalPreview = function () {
+        var el = $('goal-preview'); if (!el) return;
+        if (!$('goal-start').value) $('goal-start').value = todayStr();
+        if (!$('goal-end').value) $('goal-end').value = addPeriods(todayStr(), 'شهري', 6);
+        var p = goalPlan();
+        if (!p) { el.textContent = 'أدخل المبلغ المستهدف لعرض الخطة.'; return; }
+        var h = 'المتاح في «مصاريف» (' + esc(p.acc) + '): <b>' + fmt(p.avail) + ' ' + esc(p.cur) + '</b>';
+        if (p.start < goalMinStart()) { el.innerHTML = '⚠️ تاريخ البدء أقدم من الحد المسموح (' + goalMinStart() + '). غيّر التاريخ أو وسّع المدة من «إعدادات الأهداف».'; return; }
+        if (p.init > 0 && p.init > p.avail + 0.005) { el.innerHTML = h + '<br>⚠️ المبلغ المنقول الآن أكبر من المتاح.'; return; }
+        if (p.init > p.target + 0.005) { el.innerHTML = h + '<br>⚠️ المبلغ المنقول أكبر من المبلغ المستهدف.'; return; }
+        var nm = $('goal-name').value.trim(); if (nm && goalDup(nm, $('goal-owner').value)) { el.innerHTML = h + '<br>⚠️ يوجد هدف بنفس الاسم لهذا المالك.'; return; }
+        if (p.rem <= 0.005) { el.innerHTML = h + '<br>✅ سيُنقل <b>' + fmt(p.init) + ' ' + esc(p.cur) + '</b> الآن من «مصاريف» إلى «الأهداف» ويكتمل تمويل الهدف دون أقساط.'; return; }
+        if (p.n < 1) { el.innerHTML = h + '<br>⚠️ المدة أقصر من فترة واحدة بهذا التكرار — غيّر التواريخ أو التكرار، أو انقل المبلغ كاملًا.'; return; }
+        var late = 0; for (var k = 0; k < p.n && addPeriods(p.start, p.freq, k) <= todayStr(); k++) late++;
+        el.innerHTML = h + '<br>' + (p.init > 0 ? 'ينقل الآن: <b>' + fmt(p.init) + '</b> · ' : '') + 'المتبقي: <b>' + fmt(p.rem) + ' ' + esc(p.cur) + '</b> · عدد الدفعات: <b>' + p.n + '</b> · الدفعة: <b>' + fmt(p.per) + ' ' + esc(p.cur) + '</b> (أولها ' + p.start + ')' +
+            (late ? '<br>⏪ ' + late + ' دفعة مستحقة الآن وستُنقل فور الإنشاء إن توفر المتاح.' : '') +
+            (p.avail < p.init + p.per ? '<br>ℹ️ المتاح لا يكفي للدفعة الأولى بعد النقل، وستتأخر الدفعات حتى يتوفر الرصيد.' : '');
+    };
+
+    window.handleSaveGoal = function (e) {
+        e.preventDefault(); var p = goalPlan();
+        if (!p) { toast('أدخل بيانات الهدف', 'err'); return; }
+        if (p.start < goalMinStart()) { toast('تاريخ البدء أقدم من الحد المسموح', 'err'); return; }
+        if (p.init > 0 && p.init > p.avail + 0.005) { toast('المبلغ المنقول أكبر من المتاح في «مصاريف»', 'err'); return; }
+        if (p.init > p.target + 0.005) { toast('المبلغ المنقول أكبر من المستهدف', 'err'); return; }
+        if (p.rem > 0.005 && p.n < 1) { toast('راجع المدة أو التكرار', 'err'); return; }
+        var name = $('goal-name').value.trim(), own = getUser(isMain() ? p.owner : currentUser), src = getAcc(p.acc);
+        if (goalDup(name, own.name)) { toast('يوجد هدف بنفس الاسم لهذا المالك', 'err'); return; }
+        ensureGoalsBucket();
+        var g = {
+            id: uid(), model: 2, goalName: name, ownerAccountId: own.id, ownerName: own.name, sourceAccountId: src.id, sourceName: src.name,
+            startDate: p.start, startBalance: 0, initAmount: p.init, endDate: p.end, targetAmount: p.target, currency: p.cur, equivalentCurrencies: getEq('goal'),
+            frequency: p.freq, amountPerPeriod: p.per, numPeriods: p.rem <= 0.005 ? 0 : Math.max(p.n, 0), periodsDone: 0, currentSaved: 0,
+            nextRunDate: p.start, status: 'نشط', createdAt: new Date().toISOString()
+        };
+        appData.goals.push(g);
+        if (p.init > 0) goalMove(g, p.init, 'نقل أولي عند إنشاء الهدف');
+        if (p.rem <= 0.005) g.status = 'مكتمل';
+        saveData(); e.target.reset(); eqReset('goal'); $('goal-start').value = todayStr(); $('goal-end').value = addPeriods(todayStr(), 'شهري', 6); updateGoalPreview();
+        toast('تم إنشاء الهدف 🎯', 'ok'); checkDuePayments(false);
+    };
+
+    var _pg = processGoals;
+    processGoals = function (fresh) {
+        var changed = false, all = appData.goals;
+        appData.goals = all.filter(function (g) { return g.model !== 2; });
+        try { changed = _pg(fresh) || false; } finally { appData.goals = all; }
+        var t = todayStr();
+        all.forEach(function (g) {
+            if (g.model !== 2 || g.status !== 'نشط') return;
+            var guard = 0;
+            while (g.periodsDone < g.numPeriods && g.nextRunDate <= t && guard++ < 500) {
+                var saved = goalSaved(g), remaining = round2(g.targetAmount - saved); if (remaining <= 0.005) break;
+                var last = g.periodsDone + 1 >= g.numPeriods, amt = last ? remaining : Math.min(g.amountPerPeriod, remaining);
+                if (goalAvail(g.ownerName, g.sourceName, g.currency) + 0.005 < amt) {
+                    if (!g.lagging) {
+                        g.lagging = true; changed = true;
+                        var n0 = { id: uid(), key: 'goallag|' + g.id + '|' + g.periodsDone, kind: 'goal', user: g.ownerName, done: false, date: new Date().toISOString(), title: 'تأخر تخصيص هدف «' + g.goalName + '»', body: 'المتاح في «مصاريف» لا يكفي لدفعة ' + fmtRaw(amt) + ' ' + g.currency };
+                        appData.notifications.unshift(n0); if (fresh) fresh.push(n0);
+                    }
+                    break;
+                }
+                goalMove(g, amt, 'دفعة ' + (g.periodsDone + 1) + ' من ' + g.numPeriods, g.nextRunDate);
+                g.periodsDone++; g.lagging = false; g.nextRunDate = addPeriods(g.startDate, g.frequency, g.periodsDone); changed = true;
+                var n = { id: uid(), key: 'goal|' + g.id + '|' + g.periodsDone, kind: 'goal', user: g.ownerName, done: false, date: new Date().toISOString(), title: 'نُقل ' + fmtRaw(amt) + ' ' + g.currency + ' إلى «الأهداف» لهدف «' + g.goalName + '»', body: 'المخصص ' + fmtRaw(goalSaved(g)) + ' من ' + fmtRaw(g.targetAmount) + ' ' + g.currency };
+                appData.notifications.unshift(n); if (fresh) fresh.push(n);
+            }
+            if (g.targetAmount - goalSaved(g) <= 0.005) { g.status = 'مكتمل'; changed = true; }
+        });
+        return changed;
+    };
+
+    var _tg = toggleGoal;
+    toggleGoal = function (id) {
+        var g = appData.goals.find(function (x) { return x.id === id; });
+        if (!g || g.model !== 2) return _tg(id);
+        if (g.status === 'مكتمل' || g.status === 'محقق') return;
+        if (g.status === 'نشط') g.status = 'موقوف';
+        else { g.status = 'نشط'; while (g.nextRunDate < todayStr() && g.periodsDone < g.numPeriods - 1) { g.periodsDone++; g.nextRunDate = addPeriods(g.startDate, g.frequency, g.periodsDone); } }
+        saveData();
+    };
+
+    var _dg = deleteGoal;
+    deleteGoal = function (id) {
+        var g = appData.goals.find(function (x) { return x.id === id; });
+        if (!g || g.model !== 2) return _dg(id);
+        var s = g.status === 'محقق' ? 0 : goalSaved(g);
+        if (!confirm('حذف الهدف «' + g.goalName + '»؟' + (s > 0 ? '\nسيعود المخصص (' + fmtRaw(s) + ' ' + g.currency + ') إلى «مصاريف».' : ''))) return;
+        if (s > 0.004) goalBack(g, s, 'حذف هدف: ' + g.goalName);
+        appData.goals = appData.goals.filter(function (x) { return x.id !== id; }); saveData();
+    };
+
+    window.goalAdd = function (id) {
+        var g = appData.goals.find(function (x) { return x.id === id; }); if (!g) return;
+        var av = goalAvail(g.ownerName, g.sourceName, g.currency), rem = round2(g.targetAmount - goalSaved(g)), def = Math.max(0, Math.min(av, rem));
+        dynModal('➕ إضافة مبلغ لهدف «' + esc(g.goalName) + '»',
+            '<div class="text-xs font-bold text-slate-600">المتاح في «مصاريف»: ' + fmt(av) + ' ' + esc(g.currency) + ' · المتبقي للهدف: ' + fmt(rem) + '</div>' +
+            fld('ga-a', 'المبلغ (' + esc(g.currency) + ')', '<input id="ga-a" type="number" step="0.01" class="input-field" value="' + def + '">') +
+            fld('ga-d', 'التاريخ', '<input id="ga-d" type="date" class="input-field" value="' + todayStr() + '">'), 'نقل للهدف', function () {
+                var a = round2(parseFloat($('ga-a').value)), d = $('ga-d').value || todayStr();
+                if (!(a > 0)) { toast('أدخل مبلغًا صحيحًا', 'err'); return false; }
+                if (a > av + 0.005) { toast('المبلغ أكبر من المتاح في «مصاريف»', 'err'); return false; }
+                if (a > rem + 0.005) { toast('المبلغ أكبر من المتبقي للهدف', 'err'); return false; }
+                goalMove(g, a, 'دفعة يدوية', d);
+                if (g.targetAmount - goalSaved(g) <= 0.005 && g.status !== 'محقق') g.status = 'مكتمل';
+                saveData(); toast('تم النقل إلى «الأهداف» ✅', 'ok');
+            });
+    };
+
+    window.goalAchieve = function (id) {
+        var g = appData.goals.find(function (x) { return x.id === id; }); if (!g) return;
+        var saved = goalSaved(g), cats = appData.categories || [], dc = cats.indexOf('أخرى') >= 0 ? 'أخرى' : cats[0];
+        dynModal('🏁 تحقيق الهدف «' + esc(g.goalName) + '»',
+            '<div class="text-xs font-bold text-slate-600">المخصص في «الأهداف» لهذا الهدف: ' + fmt(saved) + ' ' + esc(g.currency) + '. سيُسجَّل الصرف منه، وما زاد يعود إلى «مصاريف».</div>' +
+            fld('gx-a', 'المبلغ المصروف فعلًا (' + esc(g.currency) + ')', '<input id="gx-a" type="number" step="0.01" class="input-field" value="' + saved + '">') +
+            fld('gx-c', 'التصنيف', '<select id="gx-c" class="input-field">' + optList(cats, dc) + '</select>') +
+            fld('gx-d', 'التاريخ', '<input id="gx-d" type="date" class="input-field" value="' + todayStr() + '">'), 'تسجيل الصرف', function () {
+                var a = round2(parseFloat($('gx-a').value)), d = $('gx-d').value || todayStr(), c = $('gx-c').value;
+                if (!(a > 0)) { toast('أدخل المبلغ المصروف', 'err'); return false; }
+                var fromGoal = Math.min(a, saved), extra = round2(a - fromGoal), base = { type: 'صرف', currency: g.currency, account: g.sourceName, owner: g.ownerName, date: d, category: c, party: 'تحقيق هدف: ' + g.goalName, description: 'تحقيق هدف: ' + g.goalName, goalId: g.id, goalSpend: true, equivalentCurrencies: {} };
+                if (fromGoal > 0) mkTx(Object.assign({}, base, { amount: fromGoal, fromBucket: GOALS_BUCKET, notes: 'صُرف من «الأهداف»' }));
+                if (extra > 0.004) mkTx(Object.assign({}, base, { amount: extra, goalSpend: false, notes: 'الزيادة على المخصص (من «مصاريف»)' }));
+                var left = round2(saved - fromGoal); if (left > 0.004) goalBack(g, left, 'فائض بعد تحقيق هدف: ' + g.goalName);
+                g.status = 'محقق'; g.achievedDate = d; g.achievedAmount = a; g.currentSaved = 0;
+                saveData(); toast('تم تحقيق الهدف 🎉', 'ok');
+            });
+    };
+    window.goalHist = function (id) { GOALX[id] = !GOALX[id]; renderGoals(); };
+    var GOALX = {};
+
+    function legacyCard(g) {
+        var ach = goalAchieved(g), pct = Math.max(0, Math.min(100, ach / g.targetAmount * 100)), rem = Math.max(0, round2(g.targetAmount - ach));
+        return '<div class="card p-5 space-y-3"><div class="flex justify-between items-start gap-2"><div><h3 class="font-black text-lg text-slate-800">🎯 ' + esc(g.goalName) + '</h3><p class="text-xs text-slate-500">' + esc(g.ownerName) + ' · من ' + esc(g.sourceName) + ' · ' + esc(g.frequency) + ' ' + fmt(g.amountPerPeriod) + ' ' + esc(g.currency) + '</p></div><span class="badge bg-slate-200 text-slate-700">' + esc(g.status) + ' (نظام قديم)</span></div>' +
+            '<div class="pbar"><div style="width:' + pct.toFixed(1) + '%"></div></div><div class="flex justify-between text-sm font-bold"><span class="text-teal-700">' + pct.toFixed(1) + '%</span><span>' + fmt(ach) + ' / ' + fmt(g.targetAmount) + ' ' + esc(g.currency) + '</span></div>' +
+            '<div class="flex gap-2 pt-1">' + (g.status !== 'مكتمل' ? '<button onclick="toggleGoal(' + g.id + ')" class="btn-secondary text-xs flex-1">' + (g.status === 'نشط' ? '⏸️ إيقاف' : '▶️ استئناف') + '</button>' : '') + '<button onclick="deleteGoal(' + g.id + ')" class="btn-danger text-xs flex-1 py-2">🗑️ حذف</button></div></div>';
+    }
+    function goalCard(g) {
+        if (g.model !== 2) return legacyCard(g);
+        var ach = g.status === 'محقق', saved = ach ? (g.achievedAmount || g.targetAmount) : goalSaved(g), pct = Math.max(0, Math.min(100, saved / g.targetAmount * 100)), rem = ach ? 0 : Math.max(0, round2(g.targetAmount - saved));
+        var funded = !ach && rem <= 0.005;
+        var st = ach ? ['محقق ✅', 'bg-teal-100 text-teal-800'] : funded ? ['مكتمل التمويل', 'bg-teal-100 text-teal-800'] : g.lagging && g.status === 'نشط' ? ['متأخر', 'bg-rose-100 text-rose-800'] : g.status === 'نشط' ? ['نشط', 'bg-emerald-100 text-emerald-800'] : ['موقوف', 'bg-slate-200 text-slate-700'];
+        var btns = '';
+        if (!ach && rem > 0.005) btns += '<button onclick="goalAdd(' + g.id + ')" class="btn-secondary text-xs flex-1">➕ إضافة مبلغ</button>';
+        if (!ach && !funded && g.status !== 'مكتمل') btns += '<button onclick="toggleGoal(' + g.id + ')" class="btn-secondary text-xs flex-1">' + (g.status === 'نشط' ? '⏸️ إيقاف' : '▶️ استئناف') + '</button>';
+        if (!ach && saved > 0.004) btns += '<button onclick="goalAchieve(' + g.id + ')" class="btn-primary text-xs flex-1">🏁 تحقيق الهدف</button>';
+        btns += '<button onclick="goalHist(' + g.id + ')" class="btn-secondary text-xs flex-1">📜 الحركات</button><button onclick="deleteGoal(' + g.id + ')" class="btn-danger text-xs flex-1 py-2">🗑️ حذف</button>';
+        var hist = GOALX[g.id] ? '<div class="d7-ghist">' + (goalTxs(g).map(function (t) { return '<div><span>' + (t.goalSpend ? '🏁 صرف' : t.goalReturn ? '↩️ إرجاع' : '⬆️ تخصيص') + ' · ' + esc(t.date) + (t.notes ? ' · ' + esc(t.notes) : '') + '</span><b>' + fmt(t.amount) + '</b></div>'; }).join('') || '<div>لا حركات</div>') + '</div>' : '';
+        var next = g.status === 'نشط' && !funded && !ach && g.periodsDone < g.numPeriods ? ' · الدفعة القادمة: ' + esc(g.nextRunDate) : '';
+        return '<div class="card p-5 space-y-3"><div class="flex justify-between items-start gap-2"><div><h3 class="font-black text-lg text-slate-800">🎯 ' + esc(g.goalName) + '</h3>' +
+            '<p class="text-xs text-slate-500">' + esc(g.ownerName) + ' · ' + esc(g.sourceName) + ' · نوع التخصيص «' + GOALS_BUCKET + '»' + (g.numPeriods ? ' · ' + esc(g.frequency) + ' ' + fmt(g.amountPerPeriod) + ' ' + esc(g.currency) : '') + '</p></div><span class="badge ' + st[1] + '">' + st[0] + '</span></div>' +
+            '<div class="pbar"><div style="width:' + pct.toFixed(1) + '%"></div></div>' +
+            '<div class="flex justify-between text-sm font-bold"><span class="text-teal-700">' + pct.toFixed(1) + '%</span><span>' + fmt(saved) + ' / ' + fmt(g.targetAmount) + ' ' + esc(g.currency) + '</span></div>' + eqLine(g) +
+            '<div class="grid grid-cols-3 gap-2 text-center text-xs font-bold"><div class="bg-slate-50 rounded-lg p-2">المتبقي<br><b class="text-rose-600">' + fmt(rem) + '</b></div><div class="bg-slate-50 rounded-lg p-2">نُقل عند الإنشاء<br><b>' + fmt(g.initAmount || 0) + '</b></div><div class="bg-slate-50 rounded-lg p-2">الدفعات<br><b>' + (g.numPeriods ? g.periodsDone + '/' + g.numPeriods : '—') + '</b></div></div>' +
+            '<div class="text-xs text-slate-500">الفترة: ' + esc(g.startDate) + ' ← ' + esc(g.endDate) + next + (g.lagging && g.status === 'نشط' ? '<br><b style="color:#be123c">⚠️ المتاح في «مصاريف» لا يكفي للدفعة المستحقة</b>' : '') + '</div>' +
+            '<div class="flex gap-2 pt-1 flex-wrap">' + btns + '</div>' + hist + '</div>';
+    }
+    renderGoals = function () {
+        var c = $('goals-list-container'); if (!c) return;
+        ownBarInto('goals-own-bar', 'goals', 'renderGoals', c);
+        var vo = ownView('goals'), list = appData.goals.filter(function (g) { return !vo || g.ownerName === vo; });
+        var strip = $('goals-bucket-strip');
+        if (!strip) { strip = document.createElement('div'); strip.id = 'goals-bucket-strip'; strip.className = 'd7-gstrip'; c.parentNode.insertBefore(strip, c); }
+        var sums = appData.currencies.map(function (cu) { return [cu, bucketBalance(vo || null, cu, GOALS_BUCKET)]; }).filter(function (a) { return Math.abs(a[1]) > 0.004; });
+        strip.innerHTML = '🎯 المخصص الآن في نوع «' + GOALS_BUCKET + '»: ' + (sums.length ? sums.map(function (a) { return '<b>' + fmt(a[1]) + ' ' + esc(a[0]) + '</b>'; }).join(' · ') : 'لا شيء');
+        if (!list.length) { c.innerHTML = '<div class="card p-8 text-center text-slate-400 md:col-span-2">لا توجد أهداف بعد — أنشئ أول هدف من النموذج أعلاه 🎯</div>'; return; }
+        c.innerHTML = list.map(goalCard).join('');
+    };
+
+    /* نص نوع «ادخار» القديم في الإعدادات */
+    var _rbs = renderBucketsSettings;
+    renderBucketsSettings = function () { _rbs(); var el = $('settings-buckets-list'); if (el) el.innerHTML = el.innerHTML.replace('نظامي — مرتبط بالأهداف', 'نظامي — ادخار قديم (الأهداف الجديدة تستخدم «الأهداف»)'); };
+
+    /* =================================================================
+       تعديل نموذج الهدف
+       ================================================================= */
+    function tuneGoalForm() {
+        var gp = $('goal-preview'); if (!gp || $('goal-init')) return;
+        var d = document.createElement('div');
+        d.innerHTML = '<label class="block mb-1 text-xs font-bold text-slate-700">المبلغ الذي تنقله الآن من «مصاريف» إلى «الأهداف» (اختياري)</label>' +
+            '<div class="flex gap-2"><input type="number" step="0.01" min="0" id="goal-init" class="input-field text-sm" placeholder="0.00" oninput="updateGoalPreview()"><button type="button" class="chip whitespace-nowrap" onclick="goalInitMax()">أقصى متاح</button></div>';
+        gp.parentNode.insertBefore(d, gp);
+        var lab = $('goal-source') && $('goal-source').parentNode.querySelector('label'); if (lab) lab.textContent = 'الحساب الذي فيه المال';
+        var nm = $('goal-name'); if (nm) nm.setAttribute('oninput', 'updateGoalPreview()');
+    }
+    tuneGoalForm();
+    try { renderDashboard(); } catch (e) { }
+})();
+
+</script>
+<script id="settings731-js">
+/* =====================================================================
+   v7.31 — ترتيب شاشة الإعدادات
+   1) المعادلات بالعملات الأخرى + أسعار الصرف في بطاقة واحدة
+   2) جدول النسخ الاحتياطي + نقاط الاستعادة + النسخ الشامل في بطاقة واحدة
+   3) إعدادات الزكاة تنتقل إلى لوحة «المواريث والزكاة» كتبويب منفصل
+   ===================================================================== */
+(function () {
+    'use strict';
+    var st = document.createElement('style'); st.id = 'settings731-css';
+    st.textContent = '.s7-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px}' +
+        '.s7-sub{background:#f8fafc;border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}' +
+        '.s7-sub h3{font-size:14px;font-weight:800;color:#334155;margin:0}';
+    document.head.appendChild(st);
+
+    function sub(el) { el.className = 's7-sub'; return el; }
+
+    /* 1) العملات */
+    var eq = $('admin-eq-settings'), rt = $('admin-rates-edit');
+    if (eq && rt && !$('admin-money-card')) {
+        var w = document.createElement('div'); w.id = 'admin-money-card'; w.className = 'card p-6 border-r-8 border-teal-500 space-y-4 md:col-span-2';
+        w.innerHTML = '<h3 class="text-lg font-bold text-slate-800">💱 العملات: المعادلات وأسعار الصرف</h3><div class="s7-grid"></div>';
+        eq.parentNode.insertBefore(w, eq);
+        var g = w.querySelector('.s7-grid'); g.appendChild(sub(eq)); g.appendChild(sub(rt));
+        var rg = $('rates-grid'); if (rg) rg.className = 'grid grid-cols-2 gap-2';
+    }
+
+    /* 2) النسخ الاحتياطي */
+    var bk = $('bk-freq') ? $('bk-freq').closest('.card') : null, rs = $('admin-restore-box');
+    var imp = document.querySelector('input[onchange="importBackup(event)"]'), full = imp ? imp.closest('.card') : null;
+    if (bk && rs && full && !$('admin-backup-card')) {
+        var b = document.createElement('div'); b.id = 'admin-backup-card'; b.className = 'card p-6 border-r-8 border-emerald-500 space-y-4 md:col-span-2';
+        b.innerHTML = '<div><h3 class="text-lg font-bold text-slate-800">💾 النسخ الاحتياطي والاستعادة</h3><p class="eq-hint">جدول التذكير، نقاط الاستعادة التلقائية، والنسخة الشاملة بصيغة JSON.</p></div><div class="s7-grid"></div>';
+        bk.parentNode.insertBefore(b, bk);
+        var bg = b.querySelector('.s7-grid'); [bk, rs, full].forEach(function (e) { bg.appendChild(sub(e)); });
+        var sm = $('storage-meter'); if (sm && sm.closest('.card')) sm.closest('.card').classList.add('md:col-span-2');
+    }
+
+    /* 3) الزكاة */
+    var zc = $('admin-zakat-settings'); if (zc) zc.remove();
+    renderInherit = function () {
+        var box = $('inherit-body'); if (!box) return;
+        if (!inhAllowed()) { box.innerHTML = '<div class="card p-6 text-center text-slate-500">هذه اللوحة للمدير أو لمن مُنح صلاحيتها.</div>'; return; }
+        var tb = function (id, lab) { return '<button class="hist-tab ' + (INH.tab === id ? 'active' : '') + '" onclick="inhTab(\'' + id + '\')">' + lab + '</button>'; };
+        box.innerHTML = '<div class="flex gap-2 flex-wrap">' + tb('zakat', '🕌 زكاة المال') + tb('estate', '📜 المواريث والتركات') + tb('zset', '⚙️ إعدادات الزكاة') + '</div><div id="inh-content" class="space-y-5"></div>';
+        if (INH.tab === 'zakat') {
+            renderZakat();
+            var sp = Array.prototype.slice.call(document.querySelectorAll('#inh-content span')).filter(function (s) { return /الإعدادات الكاملة/.test(s.textContent); })[0];
+            if (sp) sp.innerHTML = '<button type="button" class="chip" onclick="inhTab(\'zset\')">⚙️ إعدادات الزكاة الكاملة</button>';
+        } else if (INH.tab === 'zset') {
+            $('inh-content').innerHTML = '<div class="card p-6 space-y-3"><h3 class="text-lg font-bold text-slate-800">🕌 إعدادات الزكاة</h3><div id="zakat-settings-body" class="space-y-3"></div></div>';
+            renderZakatSettings();
+        } else renderEstates();
+    };
 })();
 
 </script>
